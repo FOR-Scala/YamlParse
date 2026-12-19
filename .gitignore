@@ -1,0 +1,10 @@
+project/project/
+project/target/
+target/
+.bloop/
+.bsp/
+.metals/
+.scala-build/
+.vscode/
+yaml-test-suite/
+publish.fish
