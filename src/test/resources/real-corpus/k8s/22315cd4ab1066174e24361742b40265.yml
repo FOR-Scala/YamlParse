@@ -1,0 +1,37 @@
+# Advent-Calendar: https://github.com/Enoal-Fauchille-Bolle/Advent-Calendar
+# Start:   docker compose up -d
+# Secrets: .env next to this file, see docs/hosting.md
+services:
+  advent-calendar:
+    image: ghcr.io/enoal-fauchille-bolle/advent-calendar:0.4.1
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # The port inside the container, which the lines below rely on: it wins over
+      # .env. ADVENT_PUBLISHED_PORT chooses the port on the host.
+      ADVENT_PORT: "3000"
+      # To try the examples bundled in the image instead of your own content, uncomment:
+      # ADVENT_CONTENT_DIR: /app/examples/content
+    ports:
+      # Reachable from this machine only, for a reverse proxy on the same host.
+      # ADVENT_BIND=0.0.0.0 in .env opens it to the network.
+      - "${ADVENT_BIND:-127.0.0.1}:${ADVENT_PUBLISHED_PORT:-3000}:3000"
+    volumes:
+      # The surprises, read-only: the server never writes them.
+      - "${ADVENT_CONTENT:-./content}:/content:ro"
+      # Push subscriptions and the days already sent, when ADVENT_VAPID_PRIVATE_KEY is set.
+      - state:/state
+    # The image has no curl or wget, so Node itself asks /healthz.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  state:

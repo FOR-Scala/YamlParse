@@ -1,0 +1,121 @@
+# MongoDB StatefulSet - Production-ready database deployment with persistence
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongodb-deployment
+  namespace: mern-devops
+  labels:
+    app: mongodb
+    component: database
+spec:
+  # StatefulSet configuration - ensures ordered deployment and stable network identities
+  serviceName: mongodb-service-headless  # Headless service for stable DNS names
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mongodb
+  template:
+    metadata:
+      name: mongodb
+      labels:
+        app: mongodb
+        component: database
+    spec:
+      # mongo:4.4's image ships a built-in "mongodb" user (UID/GID 999) —
+      # run as that directly instead of the image's default root+gosu drop-privilege dance
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999          # kubelet chowns the PVC to this GID on mount
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault # required by the "restricted" Pod Security Standard
+      containers:
+        - name: mongodb
+          image: mongo:4.4
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - containerPort: 27017
+              name: mongodb     # Named port for service discovery
+          env:
+            # MongoDB authentication
+            - name: MONGO_INITDB_ROOT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mongo-secret
+                  key: username
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mongo-secret
+                  key: password
+            - name: MONGO_INITDB_DATABASE
+              value: "db"       # Initial database creation
+          # Volume mount - persistent storage for database files
+          volumeMounts:
+            - name: mongodb-vol
+              mountPath: /data/db     # MongoDB default data directory
+          # Health checks - essential for StatefulSet pod management
+          livenessProbe:
+            tcpSocket:
+              port: 27017
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - mongo
+                - --eval
+                - db.adminCommand('ping')
+            initialDelaySeconds: 30   # Wait for MongoDB to be ready
+            periodSeconds: 10         # Frequent readiness checks
+            timeoutSeconds: 5
+            failureThreshold: 3       # Remove from service after 3 failures
+          # Resource management
+          # resources:
+          #   requests:
+          #     memory: "512Mi"         # Minimum memory for MongoDB
+          #     cpu: "250m"             # Minimum CPU allocation
+          #   limits:
+          #     memory: "1Gi"           # Maximum memory before OOMKill
+          #     cpu: "500m"             # CPU throttling limit
+      # volumes:
+      #   - name: mongodb-vol
+      #     persistentVolumeClaim:
+      #       claimName: mongo-pvc
+  # Volume claim templates - automatic PVC creation for each StatefulSet pod (Used for dynamic provisioning)
+  volumeClaimTemplates:
+    - metadata:
+        name: mongodb-vol
+        labels:
+          app: mongodb
+      spec:
+        accessModes: ["ReadWriteOnce"]  # Single node access - required for StatefulSet
+        storageClassName: standard        # or ebs-sc for AWS EBS provisioning after creating StorageClass for it (storageClass.yml)
+        resources:
+          requests:
+            storage: 1Gi              # Storage size - expand based on data requirements
+
+---
+# Headless Service - enables direct pod-to-pod communication for StatefulSet
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb-service-headless
+  namespace: mern-devops
+  labels:
+    app: mongodb
+spec:
+  clusterIP: None     # Headless service for StatefulSet - no load balancing, direct pod access
+  selector:
+    app: mongodb
+  ports:
+    - port: 27017
+      targetPort: 27017
+      name: mongodb

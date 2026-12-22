@@ -1,0 +1,454 @@
+name: "Deploy Walrus Site"
+description: |
+  Deploys a static site to Walrus and publishes it as a webpage.
+
+  **Note:** This action operates on an existing set of static files.
+  You'll typically want to run a checkout and optionally a build step before using this action.
+
+  **Deployer Sui Account Setup:**
+
+  This action requires a Sui account to deploy your site. You can provide the account information in
+  one of three ways:
+
+  1. **Address + Keystore**:
+     - Provide both `SUI_ADDRESS` and `SUI_KEYSTORE` inputs
+     - Use this if you already have a Sui address and keystore file
+
+  2. **Bech32 Private Key**:
+     - Provide `SUI_BECH32_PRIVATE_KEY` input with a bech32 encoded private key
+     - The action will download the Sui binary and extract the address and keystore
+
+  3. **Secret Phrase**:
+     - Provide `SUI_SECRET_PHRASE` input with a mnemonic recovery phrase
+     - The action will download the Sui binary and generate the address and keystore
+
+  **Important:** Use only one of these methods per deployment. The action will validate that exactly
+  one method is provided.
+
+  **Security Warning:** ALWAYS use GitHub encrypted secrets for sensitive values. Never hardcode
+  private keys, keystores, or secret phrases in your workflow files.
+
+  For usage examples and security best practices, see:
+  - `README.md`: Complete documentation with security guidelines
+  - `example/`: A Vite + React + TypeScript site demonstrating build and deployment workflow
+inputs:
+    # Setup Walrus action inputs:
+    SUI_ADDRESS:
+        description: |
+          The Sui address to use. Must be provided together with SUI_KEYSTORE.
+          Cannot be used with SUI_BECH32_PRIVATE_KEY or SUI_SECRET_PHRASE.
+        required: false
+    SUI_KEYSTORE:
+        description: |
+          The content of the Sui keystore file. Must be provided together with SUI_ADDRESS.
+          Cannot be used with SUI_BECH32_PRIVATE_KEY or SUI_SECRET_PHRASE.
+        required: false
+    SUI_BECH32_PRIVATE_KEY:
+        description: |
+          Bech32 encoded Sui private key (format: suiprivkey1...). The action will download the Sui
+          binary, derive the address, and create the keystore from this private key using Ed25519
+          scheme.
+          Cannot be used with SUI_ADDRESS/SUI_KEYSTORE or SUI_SECRET_PHRASE.
+        required: false
+    SUI_SECRET_PHRASE:
+        description: |
+          Sui secret recovery phrase (mnemonic). The action will download the Sui binary and
+          generate the address and create the keystore from this recovery phrase using Ed25519
+          scheme.
+          Cannot be used with SUI_ADDRESS/SUI_KEYSTORE or SUI_BECH32_PRIVATE_KEY.
+        required: false
+    WALRUS_CONFIG:
+        description: |
+          The content of the Walrus configuration file. If not provided, it will be downloaded from
+          the Walrus repository.
+        required: false
+    SUI_NETWORK:
+        description: The Sui network to use.
+        default: mainnet
+    # Deploy site action inputs:
+    DIST:
+      description: Path to the directory with the built site.
+      required: true
+    SITES_CONFIG:
+      description: |
+        The content of the sites-config.yaml file. If not provided, it will be downloaded from the
+        walrus-sites repository.
+      required: false
+    WS_RESOURCES:
+      description: |
+        Full-path to the 'ws-resources.json' file. Note site-builder defaults to searching for
+        'ws-resources.json' directly inside the `DIST`.
+      required: false
+    EPOCHS:
+        description: Epochs to keep
+        required: false
+        default: "5"
+    CHECK_EXTEND:
+        description: |
+          Whether to check and extend the storage period if needed.
+          When set to true, adds the --check-extend flag to the deploy command.
+        required: false
+        default: "false"
+    GITHUB_TOKEN:
+        description: |
+          The GITHUB_TOKEN for creating a PR, in case of ws-resources changed during
+          site-publishing.
+          If not provided, the PR creation step will be skipped.
+          When using this, the workflow must have `contents: write` and `pull-requests: write`
+          permissions.
+        required: false
+    SITE_BUILDER_VERSION:
+        description: |
+          The major version of site-builder to use. Choose between 'v1' or 'v2'.
+          - v1: Automatically fetches the latest v1.x release from GitHub
+          - v2: Automatically fetches the latest v2.x release from GitHub
+        required: false
+        default: "v2"
+    GAS_BUDGET:
+        description: |
+          The gas budget for the Sui transaction (in MIST).
+          If not provided, site-builder will use its default gas budget.
+        required: false
+    MAX_QUILT_SIZE:
+        description: |
+          Limits the max total size of all the files stored per Quilt.
+          Accepts decimal (KB, MB, GB) or binary (KiB, MiB, GiB) units, or plain bytes,
+          e.g. "512MiB", "1GB", "1048576".
+          Requires SITE_BUILDER_VERSION 'v2': v1 stores each file as its own blob and has no
+          --max-quilt-size flag.
+          If not provided, site-builder will use its default.
+        required: false
+    OBJECT_ID:
+        description: |
+          The object ID of an existing site to update.
+          If provided, this overrides the object ID in the ws-resources.json file.
+          Use this for updating a previously published site.
+        required: false
+
+runs:
+    using: "composite"
+    steps:
+        # Fail fast on inputs the selected site-builder version cannot handle, before spending
+        # minutes installing the Sui and Walrus toolchains.
+        - name: Validate Deploy Inputs
+          shell: bash
+          env:
+            MAX_QUILT_SIZE: ${{ inputs.MAX_QUILT_SIZE }}
+            SITE_BUILDER_VERSION: ${{ inputs.SITE_BUILDER_VERSION }}
+          run: |
+            if [[ -n "$MAX_QUILT_SIZE" && "$SITE_BUILDER_VERSION" == "v1" ]]; then
+              echo "❌ ERROR: MAX_QUILT_SIZE requires SITE_BUILDER_VERSION 'v2'."
+              echo "  site-builder v1 stores each file as its own blob and has no"
+              echo "  --max-quilt-size flag."
+              exit 1
+            fi
+
+        # Validate deployer Sui account setup inputs and determine which method is being used
+        - name: Validate Sui Account Setup
+          id: sui_auth_method
+          shell: bash
+          env:
+            SUI_ADDRESS: ${{ inputs.SUI_ADDRESS }}
+            SUI_KEYSTORE: ${{ inputs.SUI_KEYSTORE }}
+            SUI_BECH32_PRIVATE_KEY: ${{ inputs.SUI_BECH32_PRIVATE_KEY }}
+            SUI_SECRET_PHRASE: ${{ inputs.SUI_SECRET_PHRASE }}
+          run: |
+            # Mask sensitive inputs to prevent accidental exposure in logs
+            if [[ -n "$SUI_KEYSTORE" ]]; then
+              echo "::add-mask::$SUI_KEYSTORE"
+            fi
+            if [[ -n "$SUI_BECH32_PRIVATE_KEY" ]]; then
+              echo "::add-mask::$SUI_BECH32_PRIVATE_KEY"
+            fi
+            if [[ -n "$SUI_SECRET_PHRASE" ]]; then
+              echo "::add-mask::$SUI_SECRET_PHRASE"
+            fi
+
+            # Count how many authentication methods are provided
+            auth_methods=0
+            needs_derivation="false"
+            key_string=""
+
+            # Check Address + Keystore method
+            if [[ -n "$SUI_ADDRESS" && -n "$SUI_KEYSTORE" ]]; then
+              auth_methods=$((auth_methods + 1))
+              echo "✓ Using SUI_ADDRESS + SUI_KEYSTORE authentication"
+            elif [[ -n "$SUI_ADDRESS" || -n "$SUI_KEYSTORE" ]]; then
+              echo "❌ ERROR: Both SUI_ADDRESS and SUI_KEYSTORE must be provided together"
+              exit 1
+            fi
+
+            # Check Bech32 Private Key method
+            if [[ -n "$SUI_BECH32_PRIVATE_KEY" ]]; then
+              auth_methods=$((auth_methods + 1))
+              needs_derivation="true"
+              key_string="$SUI_BECH32_PRIVATE_KEY"
+              echo "✓ Using SUI_BECH32_PRIVATE_KEY authentication"
+            fi
+
+            # Check Secret Phrase method
+            if [[ -n "$SUI_SECRET_PHRASE" ]]; then
+              auth_methods=$((auth_methods + 1))
+              needs_derivation="true"
+              key_string="$SUI_SECRET_PHRASE"
+              echo "✓ Using SUI_SECRET_PHRASE authentication"
+            fi
+
+            # Validate exactly one authentication method is provided
+            if [[ $auth_methods -eq 0 ]]; then
+              echo "❌ ERROR: Must provide one of the following Sui account setup methods:"
+              echo "  1. SUI_ADDRESS + SUI_KEYSTORE"
+              echo "  2. SUI_BECH32_PRIVATE_KEY"
+              echo "  3. SUI_SECRET_PHRASE"
+              exit 1
+            elif [[ $auth_methods -gt 1 ]]; then
+              echo "❌ ERROR: Only one Sui account setup method can be used at a time"
+              echo "  Provided: $auth_methods methods"
+              exit 1
+            fi
+
+            # Set outputs for subsequent steps
+            echo "needs_derivation=$needs_derivation" >> "$GITHUB_OUTPUT"
+            # Mask key_string before outputting to prevent exposure in logs
+            echo "::add-mask::$key_string"
+            echo "key_string=$key_string" >> "$GITHUB_OUTPUT"
+            echo "🎯 Authentication method validated successfully"
+
+        # Install suiup when we need to set up Sui from private key or secret phrase
+        - name: Install Suiup
+          if: steps.sui_auth_method.outputs.needs_derivation == 'true'
+          shell: bash
+          env:
+            SUI_NETWORK: ${{ inputs.SUI_NETWORK }}
+          run: |
+            echo "📦 Installing suiup to manage Sui CLI tools..."
+            curl -sSf https://raw.githubusercontent.com/MystenLabs/suiup/main/install.sh | bash
+
+            # Verify installation works
+            suiup --version
+            echo "✅ Suiup installed successfully"
+
+            # Install Sui CLI for the specified network
+            echo "📥 Installing Sui CLI for $SUI_NETWORK network..."
+            suiup install "sui@$SUI_NETWORK" -y
+
+            # Verify Sui CLI installation
+            sui --version
+            echo "✅ Sui CLI installed successfully"
+
+        # Setup Sui account (handles both direct inputs and derivation)
+        - name: Setup Sui Account
+          id: sui_account
+          shell: bash
+          env:
+            NEEDS_DERIVATION: ${{ steps.sui_auth_method.outputs.needs_derivation }}
+            KEY_STRING: ${{ steps.sui_auth_method.outputs.key_string }}
+            INPUT_SUI_ADDRESS: ${{ inputs.SUI_ADDRESS }}
+            INPUT_SUI_KEYSTORE: ${{ inputs.SUI_KEYSTORE }}
+          run: |
+            # Just in case, disable shell tracing if it was enabled elsewhere
+            set +x
+            
+            if [[ "$NEEDS_DERIVATION" == "true" ]]; then
+              # Mask the secret before doing anything else
+              echo "::add-mask::$KEY_STRING"
+
+              echo "🔑 Deriving Sui Ed25519 account from provided credentials..."
+
+              # Ensure sui config directory exists. Since Sui v1.66.1 (PR #23146),
+              # `sui keytool` requires a valid client.yaml even for standalone key
+              # operations. Initialize a minimal config if it doesn't exist.
+              if [[ ! -f "$HOME/.sui/sui_config/client.yaml" ]]; then
+                mkdir -p "$HOME/.sui/sui_config"
+                echo '[]' > "$HOME/.sui/sui_config/sui.keystore"
+                printf '%s\n' \
+                  'keystore:' \
+                  "  File: $HOME/.sui/sui_config/sui.keystore" \
+                  'envs:' \
+                  '  - alias: default' \
+                  '    rpc: "https://fullnode.mainnet.sui.io:443"' \
+                  'active_env: default' \
+                  > "$HOME/.sui/sui_config/client.yaml"
+              fi
+
+              temp_file=$(mktemp)
+
+              # Redirect BOTH stdout and stderr to the temp file (outer redirection only)
+              sui keytool import "$KEY_STRING" ed25519 --json >"$temp_file" 2>&1
+            
+              import_result=$(<"$temp_file")
+              rm -f "$temp_file"
+
+              # Now that we have the JSON locally, we can scan it for base64 and mask those values
+              # We must be careful NOT to echo the sensitive values while masking them
+              while IFS= read -r line; do
+                # Only mask actual base64 values (not field names like "suiAddress")
+                # Skip common JSON field names
+                if [[ "$line" =~ \"([A-Za-z0-9+/=]{20,})\" ]]; then
+                  matched="${BASH_REMATCH[1]}"
+                  # Only mask if it looks like actual key material (has base64 characters)
+                  if [[ "$matched" =~ [+/] ]] || [[ "$matched" =~ =$ ]]; then
+                    echo "::add-mask::${matched}"
+                  fi
+                fi
+              done <<< "$import_result"
+
+              # Extract address
+              sui_address=$(printf '%s\n' "$import_result" | jq -r '.suiAddress')
+
+              # Read keystore file WITHOUT printing it
+              keystore_file="$HOME/.sui/sui_config/sui.keystore"
+              keystore_content=$(<"$keystore_file")
+
+              # Use jq to properly parse the keystore JSON array and extract each string
+              # This avoids regex issues with multiline matching
+              if command -v jq >/dev/null 2>&1; then
+                # Parse keystore as JSON array and mask each element
+                jq -r '.[]' <<< "$keystore_content" 2>/dev/null | while read -r key_value; do
+                  if [[ -n "$key_value" ]]; then
+                    echo "::add-mask::${key_value}"
+                  fi
+                done
+              fi
+
+              echo "✅ Sui account derived successfully"
+              echo "📍 Address: $sui_address"
+            else
+              echo "📋 Using provided SUI_ADDRESS and SUI_KEYSTORE"
+              sui_address="$INPUT_SUI_ADDRESS"
+              keystore_content="$INPUT_SUI_KEYSTORE"
+            
+              echo "::add-mask::$keystore_content"
+            fi
+
+            # Export outputs without ever echoing raw keystore to logs
+            echo "sui_address=$sui_address" >> "$GITHUB_OUTPUT"
+
+            keystore_oneline=$(printf '%s' "$keystore_content" | tr -d '\n\r')
+            echo "::add-mask::$keystore_oneline"
+            echo "sui_keystore=$keystore_oneline" >> "$GITHUB_OUTPUT"
+
+        # This step prepares the Walrus configuration file. It uses the input `WALRUS_CONFIG` if
+        # provided; otherwise, it downloads the default configuration from the Walrus repository.
+        # The configuration is then passed to the next step via an output.
+        - name: Prepare Walrus Config
+          id: walrus_config_step
+          shell: bash
+          env:
+            WALRUS_CONFIG_CONTENT: ${{ inputs.WALRUS_CONFIG }}
+          run: |
+            if [[ -n "$WALRUS_CONFIG_CONTENT" ]]; then
+              CONFIG_CONTENT="$WALRUS_CONFIG_CONTENT"
+            else
+              CONFIG_CONTENT=$(curl -sL https://raw.githubusercontent.com/MystenLabs/walrus/refs/heads/main/setup/client_config.yaml)
+            fi
+            EOF=$(dd if=/dev/urandom bs=15 count=1 status=none | base64)
+            echo "walrus_config<<$EOF" >> "$GITHUB_OUTPUT"
+            echo "$CONFIG_CONTENT" >> "$GITHUB_OUTPUT"
+            echo "$EOF" >> "$GITHUB_OUTPUT"
+
+        # This step sets up the Sui and Walrus environment using a dedicated GitHub Action. It
+        # installs the necessary tools, like the `walrus` and `site-builder` binaries.
+        - name: Setup Walrus
+          uses: "MystenLabs/walrus/.github/actions/set-up-walrus/@da619960732dbfeed21e34cb3e584aceafe1b6d3" # main
+          with:
+              SUI_ADDRESS: "${{ steps.sui_account.outputs.sui_address }}"
+              SUI_KEYSTORE: "${{ steps.sui_account.outputs.sui_keystore }}"
+              WALRUS_CONFIG: "${{ steps.walrus_config_step.outputs.walrus_config }}"
+              SUI_NETWORK: "${{ inputs.SUI_NETWORK }}"
+              SITE_BUILDER_VERSION: "${{ inputs.SITE_BUILDER_VERSION }}"
+        # This step prepares the sites-config.yaml file, which defines the sites to be deployed.
+        # It uses the `SITES_CONFIG` input if provided; otherwise, it downloads the default
+        # configuration for the mainnet from the walrus-sites repository.
+        - name: Prepare Sites Config
+          env:
+            SITES_CONFIG_CONTENT: ${{ inputs.SITES_CONFIG }}
+          run: |
+            if [[ -n "$SITES_CONFIG_CONTENT" ]]; then
+              echo "$SITES_CONFIG_CONTENT" > sites-config.yaml
+            else
+              curl -sL https://raw.githubusercontent.com/MystenLabs/walrus-sites/refs/heads/main/sites-config.yaml -o sites-config.yaml
+            fi
+          shell: bash
+        # This is the core step that deploys the site. It constructs the command-line arguments for
+        # the `site-builder` CLI, including the network context, config file, and distribution
+        # folder.
+        - name: "Deploy the site"
+          env:
+            DIST_PATH: ${{ inputs.DIST }}
+            WS_RESOURCES_PATH: ${{ inputs.WS_RESOURCES }}
+            CHECK_EXTEND: ${{ inputs.CHECK_EXTEND }}
+            EPOCHS: ${{ inputs.EPOCHS }}
+            SUI_NETWORK: ${{ inputs.SUI_NETWORK }}
+            GAS_BUDGET: ${{ inputs.GAS_BUDGET }}
+            OBJECT_ID: ${{ inputs.OBJECT_ID }}
+            MAX_QUILT_SIZE: ${{ inputs.MAX_QUILT_SIZE }}
+          run: |
+            ARGS=(
+              --context "$SUI_NETWORK"
+              --config sites-config.yaml
+            )
+            if [[ -n "$GAS_BUDGET" ]]; then
+              ARGS+=(--gas-budget "$GAS_BUDGET")
+            fi
+            ARGS+=(
+              deploy "$DIST_PATH"
+              --epochs "$EPOCHS"
+            )
+            if [[ -n "$WS_RESOURCES_PATH" ]]; then
+              ARGS+=(--ws-resources "$WS_RESOURCES_PATH")
+            fi
+            if [[ "$CHECK_EXTEND" == "true" ]]; then
+              ARGS+=(--check-extend)
+            fi
+            if [[ -n "$OBJECT_ID" ]]; then
+              ARGS+=(--object-id "$OBJECT_ID")
+            fi
+            if [[ -n "$MAX_QUILT_SIZE" ]]; then
+              ARGS+=(--max-quilt-size "$MAX_QUILT_SIZE")
+            fi
+            site-builder "${ARGS[@]}"
+          shell: bash
+        # If a GITHUB_TOKEN is provided, this step determines the path to the `ws-resources.json`
+        # file. This file contains the resources related to the deployed site. The path is needed for
+        # the subsequent steps that check for changes and create a pull request.
+        - name: Set ws-resources path
+          id: ws_path
+          if: inputs.GITHUB_TOKEN != ''
+          env:
+            WS_RESOURCES_PATH: ${{ inputs.WS_RESOURCES }}
+            DIST_PATH: ${{ inputs.DIST }}
+          shell: bash
+          run: |
+            if [[ -n "$WS_RESOURCES_PATH" ]]; then
+              echo "path=$WS_RESOURCES_PATH" >> "$GITHUB_OUTPUT"
+            else
+              echo "path=$DIST_PATH/ws-resources.json" >> "$GITHUB_OUTPUT"
+            fi
+        # This step checks if the `ws-resources.json` file was modified during the deployment. It uses
+        # `git status` to detect changes and sets an output variable `changed` to true or false.
+        - name: Detect if there was any change in ws-resources
+          id: file_change
+          if: inputs.GITHUB_TOKEN != ''
+          env:
+            WS_RESOURCES_PATH_FROM_STEP: ${{ steps.ws_path.outputs.path }}
+          run: |
+            if [[ -n "$(git status --porcelain -- "$WS_RESOURCES_PATH_FROM_STEP")" ]]; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+            fi
+          shell: bash
+        # If the `ws-resources.json` file has changed, this step creates a pull request with the
+        # updated file. It uses the `peter-evans/create-pull-request` action to automate the PR
+        # creation. The PR will contain only the changes to the `ws-resources.json` file.
+        - name: Create Pull Request
+          if: inputs.GITHUB_TOKEN != '' && steps.file_change.outputs.changed == 'true'
+          uses: peter-evans/create-pull-request@271a8d0340265f705b14b6d32b9829c1cb33d45e # v7.0.8
+          with:
+            token: ${{ inputs.GITHUB_TOKEN }}
+            branch: update-ws-resources-${{ github.run_id }}
+            title: "ci: Update ${{ steps.ws_path.outputs.path }} after deployment to ${{ inputs.SUI_NETWORK }}"
+            body: "This PR was created because ws-resources file was updated during deployment"
+            add-paths: ${{ steps.ws_path.outputs.path }}
+            commit-message: "ci: Update ${{ steps.ws_path.outputs.path }} after deployment"

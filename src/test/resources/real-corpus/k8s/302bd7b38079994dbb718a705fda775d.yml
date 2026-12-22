@@ -1,0 +1,149 @@
+# 2ndBrain server — production Compose bundle (server + Postgres).
+#
+#   cp .env.example .env    # then edit it: JWT_SECRET and POSTGRES_PASSWORD are required
+#   docker compose up -d
+#
+# This is the self-host path for people who want one command and a machine they
+# control. It is NOT the dev stack — `app/apps/server/docker-compose.yml` is that
+# one, and it runs Postgres alone so `pnpm run dev` can talk to it.
+#
+# What you get: Postgres with a persistent volume, migrations applied before the
+# server ever accepts traffic, and exactly one HTTP port exposed. The Hocuspocus
+# WebSocket rides that same port at /sync, so there is no second port to open and
+# no second hostname to configure.
+name: 2ndbrain
+
+# The server and the migration job are the same image with the same environment;
+# only the command differs. Anchors keep them from drifting apart.
+x-server-image: &server-image
+  build:
+    context: ../..
+    dockerfile: app/apps/server/Dockerfile
+
+x-server-env: &server-env
+  NODE_ENV: production
+  # Compose resolves this against the postgres service below, on the internal
+  # network — Postgres is never published to the host.
+  # The password travels in PGPASSWORD, NOT inside the URL: node-postgres
+  # parses DATABASE_URL as a URL, so a password with `/`, `+`, `=`, `@` or `#`
+  # (e.g. from `openssl rand -base64`) crashed every connection with
+  # "Invalid URL". pg reads PGPASSWORD when the URL carries no password.
+  DATABASE_URL: postgres://secondbrain@postgres:5432/secondbrain
+  PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env — openssl rand -base64 32}
+  BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL in .env — the public https URL clients reach}
+  # The admin panel at /admin (create and manage accounts; there is no
+  # self sign-up). Empty or shorter than 12 characters ⇒ the panel is off.
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+  PORT: "3010"
+
+services:
+  postgres:
+    # Debian-based (glibc), never Alpine. A data directory belongs to one libc
+    # family and one major version: switching either means dump → fresh
+    # db_volume → restore. The Debian release is pinned too (`-trixie`): a new
+    # Debian release brings a new glibc whose collation order can differ, and
+    # text indexes built under the old one then need a REINDEX. Minor
+    # PostgreSQL releases (18.x security fixes) still arrive with `docker
+    # compose build --pull`. Hardened in postgres/Dockerfile (Debian updates
+    # at build, no gosu, no GnuPG).
+    build:
+      context: ./postgres
+    image: secondbrain-postgres:local
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: secondbrain
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: secondbrain
+    volumes:
+      # The durable copy of everything the server holds: every note's CRDT
+      # history, accounts, permissions and (by default) attachment bytes. A
+      # host folder in the project's data/ directory (git-ignored), so it
+      # survives container restarts, rebuilds and `docker compose down -v`.
+      # Back it up.
+      # On Docker Desktop for Windows, a bind mount on an NTFS drive can break
+      # Postgres (wrong ownership/permissions): set DB_VOLUME to a WSL path
+      # (\\wsl$\...) or to a named volume such as `secondbrain_pgdata`.
+      # PostgreSQL 18+ image layout: mount the PARENT /var/lib/postgresql; the
+      # cluster lives in <DB_VOLUME>/18/docker (PGDATA of the image). A mount at
+      # /var/lib/postgresql/data, as up to 17, makes the 18 image refuse to start.
+      # The next major then sits beside it (19/docker), so pg_upgrade --link works.
+      - ${DB_VOLUME:-../../data/db_volume}:/var/lib/postgresql
+    # "Is Postgres accepting connections yet?" pg_isready ships with the
+    # postgres image and exits 0 once the database answers. The migrate job
+    # below waits for this (`condition: service_healthy`), so migrations never
+    # run against a database that is still starting up.
+    #
+    # `-h 127.0.0.1` matters: on the FIRST start the image initialises the
+    # database with a temporary server that listens on the Unix socket only
+    # (listen_addresses=''). A socket check passes during that phase, so
+    # migrate connected over TCP too early and got ECONNREFUSED (seen with a
+    # slow first start on Docker Desktop for Windows). A TCP check only passes
+    # once the real server is up.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "secondbrain", "-d", "secondbrain"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  # Runs to completion, then the server starts: schema changes land before anything serves traffic, so a
+  # deploy can never briefly answer requests against an old schema.
+  migrate:
+    <<: *server-image
+    command: ["node", "dist/db/migrate.js"]
+    environment: *server-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  server:
+    <<: *server-image
+    environment: *server-env
+    # Bind to localhost by default. Putting this straight on 0.0.0.0 would serve
+    # the API over plain HTTP to the internet; terminate TLS in front of it (see
+    # the README) and let the proxy reach this port.
+    ports:
+      # PUBLIC_PORT is the port on the HOST; inside the container the server
+      # always listens on 3010.
+      - "${BIND_ADDR:-127.0.0.1}:${PUBLIC_PORT:-3010}:3010"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    # "Does the server answer?" Requests GET /health inside the container and
+    # fails on any error or non-2xx answer (curl is installed in the image for
+    # exactly this). `docker compose ps` shows healthy / unhealthy.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3010/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # OPTIONAL: `docker compose --profile tunnel up -d`. Runs a Cloudflare Tunnel
+  # inside the stack, so the server gets a public HTTPS hostname without any
+  # port opened on your router. The tunnel is created with the cloudflared CLI
+  # (docs/DEPLOY.md → Cloudflare Tunnel); its config.yml and credentials JSON
+  # live in ./cloudflared/ (git-ignored; start from config.yml.example), with
+  # the ingress pointing at http://server:3010 on the internal network. Set
+  # BETTER_AUTH_URL to the tunnel's https:// hostname.
+  # Running cloudflared elsewhere instead (e.g. unraid's plugin)? Leave this
+  # off and point it at http://<host>:${PUBLIC_PORT}.
+  cloudflared:
+    image: docker.io/cloudflare/cloudflared:latest
+    pull_policy: daily
+    profiles: ["tunnel"]
+    command: ["tunnel", "--no-autoupdate", "--config", "/etc/cloudflared/config.yml", "run"]
+    volumes:
+      - ./cloudflared:/etc/cloudflared:ro
+    depends_on:
+      server:
+        condition: service_healthy
+    restart: unless-stopped
+
+# Uncomment only if you point DB_VOLUME at a named volume
+# instead of a host folder (e.g. DB_VOLUME=secondbrain_pgdata on Windows).
+# volumes:
+#   secondbrain_pgdata:

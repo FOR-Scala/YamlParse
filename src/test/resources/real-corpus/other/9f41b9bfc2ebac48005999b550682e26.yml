@@ -1,0 +1,75 @@
+# Build Job - Compile all Chapel solutions
+
+aoc:build:
+  stage: build
+  image: chapel/chapel:2.6.0
+  rules:
+    # Always run on main branch
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      when: always
+    # Run on day branches
+    - if: '$CI_COMMIT_BRANCH =~ /^day\//'
+      when: always
+    # Run on merge requests with Chapel changes
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - src/**/*.chpl
+      when: always
+    # Run manually via web
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+      when: manual
+  script:
+    - |
+      echo "=== Building Chapel Solutions ==="
+      echo ""
+
+      mkdir -p build/
+
+      BUILT=0
+      FAILED=0
+
+      for file in src/day*.chpl; do
+        if [ ! -f "$file" ]; then
+          echo "No solution files found yet"
+          exit 0
+        fi
+
+        basename=$(basename "$file" .chpl)
+        echo "Building: $basename"
+
+        # Compile with optimization flags
+        if chpl $COMPILE_FLAGS -o "build/$basename" "$file" 2>&1; then
+          echo "  ✓ Compiled successfully"
+          BUILT=$((BUILT + 1))
+
+          # Check binary size
+          SIZE=$(stat -c%s "build/$basename" 2>/dev/null || stat -f%z "build/$basename" 2>/dev/null)
+          SIZE_MB=$((SIZE / 1024 / 1024))
+          echo "  Binary size: ${SIZE_MB}MB"
+
+        else
+          echo "  ✗ Compilation failed"
+          FAILED=$((FAILED + 1))
+        fi
+
+        echo ""
+      done
+
+      echo "=== Build Results ==="
+      echo "Built: $BUILT"
+      echo "Failed: $FAILED"
+
+      if [ $FAILED -gt 0 ]; then
+        echo ""
+        echo "ERROR: $FAILED solution(s) failed to compile"
+        exit 1
+      fi
+
+      echo ""
+      echo "All solutions compiled successfully!"
+
+  artifacts:
+    paths:
+      - build/
+    expire_in: 1 day
+    when: on_success

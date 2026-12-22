@@ -1,0 +1,49 @@
+version: '3.8'
+
+services:
+  notimulti:
+    # Pin an explicit tag — never :latest. Override with NOTIMULTI_TAG=… when
+    # you want a specific release; the default tracks the newest image that
+    # carries first-run bootstrap (see docs/tickets/FEATURE_CONFIG_BOOTSTRAP.md).
+    image: developertyrone/notimulti:${NOTIMULTI_TAG:-1.0.45}
+    container_name: notimulti-server
+    
+    ports:
+      - "8080:8080"
+    
+    environment:
+      - PORT=8080
+      - LOG_LEVEL=info
+      - CONFIG_DIR=/app/configs
+      - DB_PATH=/app/data/notifications.db
+      - LOG_RETENTION_DAYS=90
+      - QUEUE_WORKERS=4
+      - QUEUE_MAX_ATTEMPTS=3
+      - QUEUE_MAX_AGE=1h
+    
+    volumes:
+      # Mount local configs directory read-write: first-run bootstrap creates
+      # api-keys.json/rate-limits.json here, and Settings writes persist.
+      - ./configs:/app/configs
+      # Mount local data directory for database persistence
+      - ./data:/app/data
+    
+    restart: unless-stopped
+    
+    # T075: Health check configuration
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    
+    # Optional: Resource limits for production deployment
+    # deploy:
+    #   resources:
+    #     limits:
+    #       cpus: '1.0'
+    #       memory: 512M
+    #     reservations:
+    #       cpus: '0.5'
+    #       memory: 256M

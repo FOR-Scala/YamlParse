@@ -1,0 +1,84 @@
+# Copyright (c) 2019 Cable Television Laboratories, Inc.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+---
+- hosts: all
+
+  tasks:
+    - name: Update cache before installing python3-pip (apt task does not working here)
+      become: yes
+      command: apt update
+
+    - name: Install apt dependencies
+      become: yes
+      apt:
+        update_cache: yes
+        name:
+          - python3-pip
+
+    - name: install boto3
+      become: yes
+      pip:
+        name:
+          - boto3
+
+    - name: install jsonschema==2.6.0 due to 9.0 p4studio_build.py bug
+      become: yes
+      pip:
+        name:
+          - jsonschema==2.6.0
+      when: bf_sde_version is version_compare('9.0', operator='eq', strict=True)
+
+    - name: get bf-sde-{{ bf_sde_version }}.tgz
+      aws_s3:
+        aws_access_key: "{{ aws_access_key }}"
+        aws_secret_key: "{{ aws_secret_key }}"
+        bucket: "{{ bf_sde_s3_bucket }}"
+        object: "bf-sde-{{ bf_sde_version }}.tgz"
+        dest: "{{ install_dir }}/bf-sde-{{ bf_sde_version }}.tar"
+        mode: get
+      register: out_tgz
+      ignore_errors: yes
+
+    - name: get bf-sde-{{ bf_sde_version }}.tar instead
+      aws_s3:
+        aws_access_key: "{{ aws_access_key }}"
+        aws_secret_key: "{{ aws_secret_key }}"
+        bucket: "{{ bf_sde_s3_bucket }}"
+        object: "bf-sde-{{ bf_sde_version }}.tar"
+        dest: "{{ install_dir }}/bf-sde-{{ bf_sde_version }}.tar"
+        mode: get
+      when: out_tgz is failed
+
+    - name: extract bf-sde-{{ bf_sde_version }}.tar
+      unarchive:
+        src: "{{ install_dir }}/bf-sde-{{ bf_sde_version }}.tar"
+        dest: "{{ install_dir }}/"
+        remote_src: yes
+
+    - name: Create {{ install_dir }}/tools directory
+      file:
+        path: "{{ install_dir }}/tools"
+        state: directory
+
+    - name: Copy env setup script
+      copy:
+        src: ./templates/set_sde.bash
+        dest: "{{ install_dir }}/tools/set_sde.bash"
+        mode: 0775
+
+    - name: Add set_sde.bash in .bashrc
+      lineinfile:
+        path: "{{ install_dir }}/.bashrc"
+        regex: ". {{ install_dir }}/tools/set_sde.bash"
+        line: ". {{ install_dir }}/tools/set_sde.bash"
+        state: present

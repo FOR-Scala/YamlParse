@@ -1,0 +1,74 @@
+---
+- hosts: devops-vm
+  tasks:
+
+    - name: Check if Docker is installed
+      shell: docker --version && docker compose version
+      register: docker_version_result
+      ignore_errors: true
+
+    - name: Set Docker installed fact
+      set_fact:
+        docker_installed: "{{ docker_version_result.rc == 0 }}"
+
+    - name: Include install_docker playbook if Docker is not installed
+      include_tasks: install-docker.yaml
+      when: not docker_installed
+
+    - name: "Clone the Spring repository"
+      git:
+        repo: "https://github.com/ZachariasLiodakis/DevOps.git"
+        dest: "{{ appdir }}"
+        version: "{{ branch }}"
+        force: yes
+
+    - name: "Populate application.properties"
+      lineinfile:
+        dest: "{{ appdir }}/Akinita/Akinita/src/main/resources/application.properties"
+        state: present
+        regexp: "^{{item.key}}="
+        line: "{{item.key}}={{item.value}}"
+      with_items:
+        - "{{app.env | dict2items}}"
+
+    - name: Tear down existing services
+      community.docker.docker_compose_v2:
+        project_src: "{{ appdir }}"
+        state: absent
+
+    - name: Create and start services
+      community.docker.docker_compose_v2:
+        project_src: "{{ appdir }}"
+        build: always
+        state: present
+      register: output
+      notify: Restart Docker Compose
+        
+    - name: Create systemd service for Docker Compose
+      template:
+        src: ../files/docker.service.j2
+        dest: "/etc/systemd/system/docker-compose-Akinita.service"
+      become: yes
+      become_user: root
+    
+    - name: reload docker service
+      service:
+        name: docker-compose-Akinita
+        state: restarted
+      become: yes
+
+    - name: ensure docker service started
+      service:
+        name: docker-compose-Akinita
+        state: started
+        enabled: yes
+      become: yes
+
+    - debug:
+        var: output
+
+  handlers:
+  - name: Restart Docker Compose
+    community.docker.docker_compose_v2:
+      project_src: "{{ appdir }}"
+      state: restarted

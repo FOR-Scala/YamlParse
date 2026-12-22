@@ -1,0 +1,37 @@
+# Lidarr - A music collection manager for Usenet and BitTorrent users.
+services:
+  lidarr:
+    container_name: lidarr.${HOST_NAME}
+    hostname: lidarr.${HOST_NAME}.lan
+    image: linuxserver/lidarr:latest
+    environment:
+      TZ: ${TZ}
+      PUID: ${PUID}
+      PGID: ${PGID}
+      DOMAINNAME: ${DOMAINNAME}
+    networks:
+      - mediaserver
+    ports:
+      - "${LIDARR_PORT}:8686"
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ${DOCKERDIR}/lidarr/config:/config
+      - ${USERDOWNLOAD}/Torrents:/downloads
+      - ${MEDIASHARE}/Music:/music
+      - ${DOCKERDIR}/logs/lidarr:/config/logs
+    restart: always
+    security_opt:
+      - no-new-privileges:true    
+    labels:
+      ## Watchtower enabled?
+      - "com.centurylinklabs.watchtower.enable=true"
+      ## Homepage Labels
+      - "homepage.group=Media"
+      - "homepage.name=Lidarr"
+      - "homepage.icon=lidarr.png"
+      - "homepage.href=https://lidarr.${DOMAINNAME}/"
+      - "homepage.description=Music download manager"
+      ## Homepage Widget
+      - "homepage.widget.type=lidarr"
+      - "homepage.widget.url=http://lidarr.${HOST_NAME}:8686"
+      - "homepage.widget.key=${LIDARR_API_KEY}"

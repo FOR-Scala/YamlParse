@@ -1,0 +1,180 @@
+services:
+  node:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command:
+      - devnet
+      - --listen
+      - 0.0.0.0:8080
+      - --grpc-listen
+      - 0.0.0.0:9090
+      - --data-dir
+      - /data
+      - --indexer-url
+      - postgres://arne:${POSTGRES_PASSWORD:-arne}@postgres:5432/arne?sslmode=disable
+    environment:
+      # `arned status` reads ARNE_API; the healthcheck uses it.
+      ARNE_API: http://127.0.0.1:8080
+    ports:
+      - "8080:8080"
+      - "9090:9090"   # gRPC: arne.v1.NodeService
+    volumes:
+      - arne-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/arned", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+  # Optional Postgres read model for the indexer. The node keeps working when
+  # it is down: the async worker retries and the ledger stays authoritative.
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: arne
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-arne}
+      POSTGRES_DB: arne
+    volumes:
+      - arne-postgres:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U arne -d arne"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # ISO 20022 settlement connector. It polls an inbox directory for pacs.008
+  # XML files and pays each creditor from the connector's account. Enable with:
+  #   CONNECTOR_MNEMONIC='<funded devnet mnemonic>' docker compose --profile connector up
+  connector:
+    profiles: ["connector"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command:
+      - connector
+      - run
+      - --inbox
+      - /inbox
+      - --config
+      - /config/connector.json
+      - --network
+      - arne:devnet
+      # The devnet faucet account (index 1) holds 10,000 ARCE.
+      - --index
+      - "1"
+      - --max-fee
+      - "10000"
+      - --metrics-listen
+      - 0.0.0.0:9464
+    environment:
+      ARNE_API: http://node:8080
+      # Read by `connector run`; empty fails with a clear message, so the
+      # default stack still starts without the connector profile.
+      ARNE_MNEMONIC: ${CONNECTOR_MNEMONIC:-}
+    volumes:
+      - ./connector/config.json:/config/connector.json:ro
+      - ./connector/inbox:/inbox
+    depends_on:
+      node:
+        condition: service_healthy
+    ports:
+      - "9464:9464"
+    restart: unless-stopped
+
+  # A single-validator chain with CometBFT consensus, instead of the devnet
+  # block producer above. Shares Postgres for the indexer and uses Valkey so
+  # idempotency keys hold across API replicas. Enable with:
+  #   VALIDATOR_MNEMONIC='<mnemonic>' docker compose --profile validator up
+  # Without a mnemonic the first start creates one and prints it in the logs.
+  validator:
+    profiles: ["validator"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command:
+      - start
+      - --home
+      - /data
+      - --listen
+      - 0.0.0.0:8080
+      - --rpc
+      - tcp://0.0.0.0:26657
+      - --p2p
+      - tcp://0.0.0.0:26656
+      - --indexer-url
+      - postgres://arne:${POSTGRES_PASSWORD:-arne}@postgres:5432/arne_validator?sslmode=disable
+      - --valkey-url
+      - redis://valkey:6379/0
+      - --grpc-listen
+      - 0.0.0.0:9090
+    environment:
+      ARNE_API: http://127.0.0.1:8080
+      ARNE_MNEMONIC: ${VALIDATOR_MNEMONIC:-}
+    ports:
+      - "8082:8080"
+      - "9092:9090"
+      - "26656:26656"
+      - "127.0.0.1:26657:26657"
+    volumes:
+      - arne-validator:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    stop_grace_period: 30s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/arned", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+      start_interval: 2s
+
+  valkey:
+    profiles: ["validator"]
+    image: valkey/valkey:9.2-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Reference Python node (parity implementation). Enable with:
+  #   docker compose --profile python up
+  python:
+    profiles: ["python"]
+    build:
+      context: ..
+      dockerfile: Dockerfile.python
+    command:
+      - devnet
+      - --listen
+      - 0.0.0.0:8081
+      - --grpc-listen
+      - 0.0.0.0:9091
+      - --data-dir
+      - /data
+    ports:
+      - "8081:8081"
+      - "9091:9091"
+    volumes:
+      - arne-python-data:/data
+
+volumes:
+  arne-data:
+  arne-validator:
+  arne-python-data:
+  arne-postgres:

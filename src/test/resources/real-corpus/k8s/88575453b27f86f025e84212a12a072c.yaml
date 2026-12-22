@@ -1,0 +1,404 @@
+# Default values for the benemetrics chart.
+# Every value below can be overridden with `-f my-values.yaml` or `--set`.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# The image built from the repository Dockerfile.
+# The CI workflow (.github/workflows/distroless-image.yml) publishes it as
+# `ghcr.io/<owner>/<name>`:
+#   docker build -t ghcr.io/benemetrics/benemetrics:1.1.2 .
+#   docker push ghcr.io/benemetrics/benemetrics:1.1.2
+image:
+  repository: ghcr.io/benemetrics/benemetrics
+  # Defaults to the chart appVersion when empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# OIDC is the only authentication method. `issuer` and `clientId` are
+# required; identities must carry the configured `adminGroup` claim value (or
+# an explicit permission grant) to use the admin surface.
+oidc:
+  issuer: ""
+  clientId: ""
+  scopes: "openid profile email"
+  adminGroup: admin
+  groupsClaim: groups
+
+# Benemetrics reporting its own errors and traces to one of its apps (see
+# docs/features/self-tracking.md). `dsn` is the DSN of a backend app, for the
+# API and the consumer; `frontendDsn` the DSN of a frontend app, rendered into
+# the pages the API serves. Empty: nothing is sent.
+selfTracking:
+  dsn: ""
+  frontendDsn: ""
+
+# Seals the credentials of the issue trackers and the alert connections
+# (AES-256-GCM): 32 random bytes, base64 encoded (`openssl rand -base64 32`).
+# Keep it: a credential sealed with a lost key cannot be recovered, and a
+# changed key leaves the existing ones unreadable. Empty: the chart generates
+# one the first time and reads it back from its Secret afterwards. Set `key`
+# yourself, or read it from an existing Secret, when the chart cannot read its
+# Secret back (Argo CD, `helm template`) or to restore a backup.
+encryption:
+  key: ""
+  existingSecret: ""
+  existingSecretKey: "key"
+
+backend:
+  replicaCount: 2
+  port: 31337
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+  # The UI is served at /, the API under /api and /events.
+  service:
+    type: ClusterIP
+    port: 80
+    annotations: {}
+
+  # Startup and liveness ask /livez, which answers 200 and renders nothing;
+  # readiness asks the page the users get. The process listens only after it
+  # has waited for its stores (config.initRetry*), so the startup window must
+  # be longer than three sequential waits (Postgres, NATS, ClickHouse).
+  probes:
+    startup:
+      enabled: true
+      failureThreshold: 200
+      periodSeconds: 2
+    readiness:
+      enabled: true
+      periodSeconds: 10
+      failureThreshold: 3
+    liveness:
+      enabled: true
+      periodSeconds: 20
+      failureThreshold: 3
+
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 75
+    targetMemoryUtilizationPercentage: 0
+
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: 1
+    maxUnavailable: null
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  terminationGracePeriodSeconds: 30
+  extraEnv: []
+
+consumer:
+  # The side-effects consumer applies the Postgres transitions (issues,
+  # alerts, releases) and runs the background jobs (docs/features/jobs.md).
+  # It is a singleton: the durable JetStream pull consumer distributes the
+  # events across the replicas. The jobs would run on any number of them.
+  enabled: true
+  replicaCount: 1
+  # The port of its health endpoints: /livez (the NATS connection is open) and
+  # /readyz (every job pulls from its consumer).
+  healthPort: 8081
+  probes:
+    startup:
+      enabled: true
+      failureThreshold: 200
+      periodSeconds: 2
+    readiness:
+      enabled: true
+      periodSeconds: 10
+      failureThreshold: 3
+    liveness:
+      enabled: true
+      periodSeconds: 20
+      failureThreshold: 3
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  extraEnv: []
+
+# The API and the admin UI.
+ingress:
+  enabled: true
+  className: ""
+  annotations: {}
+  hosts:
+    - host: benemetrics.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: false
+
+# --- Network policies --------------------------------------------------------
+# Each bundled store (Postgres, ClickHouse, NATS, Valkey, the object store)
+# accepts connections only from the pods that use it. They take effect when the
+# cluster's network plugin enforces NetworkPolicy.
+networkPolicy:
+  enabled: true
+  # Other peers allowed to reach each bundled store, as NetworkPolicy `from`
+  # entries, for example a metrics exporter for Postgres. Browsers download
+  # replays with presigned URLs, so the controller that exposes the object store
+  # to them must be listed under `objectStorage`:
+  # `- namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }`.
+  allowFrom:
+    postgres: []
+    clickhouse: []
+    nats: []
+    valkey: []
+    objectStorage: []
+
+# --- Postgres (control plane) ----------------------------------------------
+# The API needs a Postgres database. Point `url` at a managed instance and
+# set `dependencies.postgres.enabled=false` to use it. Alternatively, set
+# `existingSecret` to a Secret containing the connection URL.
+database:
+  url: ""
+  existingSecret: ""
+  existingSecretKey: "url"
+  # The bundled instance.
+  user: benemetrics
+  password: ""
+  database: benemetrics
+  port: 5432
+  sslMode: ""
+
+# --- ClickHouse (event store) ----------------------------------------------
+# The events and the metric samples live in ClickHouse. Point `host` at a
+# managed cluster and set `dependencies.clickhouse.enabled=false` to use it.
+# Its password can come from `existingSecret` instead of `password`.
+clickhouse:
+  host: ""
+  port: 8123
+  database: benemetrics
+  user: default
+  password: ""
+  existingSecret: ""
+  existingSecretKey: "password"
+  # The URL the ClickHouse engine tables use to reach NATS. It must be
+  # reachable *from ClickHouse*, not from the API pods.
+  natsUrl: ""
+  # The engine connection's NATS credentials (the INTERNAL config user).
+  natsUser: sentries-internal
+  natsPassword: ""
+  # Alternatively, read that password from an existing Secret. The Secret must
+  # be immutable and versioned: to rotate, create a new Secret with a new name
+  # and point this at it, so the chart restarts the backend and NATS together.
+  natsExistingSecret: ""
+  natsExistingSecretKey: "password"
+
+# --- NATS JetStream (the broker) -------------------------------------------
+nats:
+  # The API connects here. Defaults to the bundled instance; alternatively,
+  # set existingSecret to a Secret containing the server addresses.
+  servers: ""
+  existingSecret: ""
+  existingSecretKey: "servers"
+  streamMaxBytes: 1073741824
+  # The backend's NATS user.
+  auth:
+    user: sentries-auth
+    password: ""
+    # Alternatively, read the application's NATS password from this Secret.
+    existingSecret: ""
+    existingSecretKey: "password"
+
+# --- Valkey (permission cache, alerting lock/version) -----------------------
+# Redis-compatible cache used by auth and alerting. Leave `url` empty to use
+# the bundled instance; set it when `dependencies.valkey.enabled=false`.
+valkey:
+  url: ""
+  # Alternatively, read the URL (which may carry a password) from a Secret.
+  existingSecret: ""
+  existingSecretKey: "url"
+  port: 6379
+
+# --- Object store (session replay segments, source maps) -------------------
+# The object store is S3-required: there is no local-disk fallback.
+objectStorage:
+  endpoint: ""
+  bucket: benemetrics
+  region: us-east-1
+  accessKeyId: ""
+  secretAccessKey: ""
+  # Alternatively, provide both credentials as keys in one existing Secret.
+  existingSecret: ""
+  existingSecretKeys:
+    accessKeyId: "accessKeyId"
+    secretAccessKey: "secretAccessKey"
+
+# --- Runtime knobs ----------------------------------------------------------
+config:
+  # Cron expression for threshold-rule evaluation (UTC).
+  alertEvaluationCron: "* * * * *"
+  # Boot retries for the required services (Postgres, NATS, ClickHouse). The
+  # stores start together with the app, so the window (attempts x delay) must
+  # cover an image pull on a cold node.
+  initRetryAttempts: 60
+  initRetryDelayMs: 2000
+  # Megabytes of NATS messages each ClickHouse consumer may hold pulled but not
+  # yet inserted. A lagging ClickHouse keeps this much (2 to 3 times once
+  # parsed) in memory: lower it for a small ClickHouse, raise it for one with
+  # memory to spare.
+  ingestBacklogMb: 1024
+
+# --- The bundled services ---------------------------------------------------
+# Every dependency ships a StatefulSet, a Service and a PersistentVolumeClaim.
+# Turn one off when the corresponding managed service is configured above.
+dependencies:
+  postgres:
+    enabled: true
+    # The password of the bundled instance. Left empty, the chart generates one
+    # in its Secret; set `existingSecret` (an immutable Secret) to manage it
+    # yourself. The API and the consumer put it into the connection URL as it
+    # is, so it may only contain letters, digits and `-._~`.
+    existingSecret: ""
+    existingSecretKey: "password"
+    image:
+      repository: postgres
+      tag: "19.0-alpine3.24"
+      pullPolicy: IfNotPresent
+    persistence:
+      enabled: true
+      size: 8Gi
+      storageClass: ""
+      accessModes:
+        - ReadWriteOnce
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+    # The user of the pinned Alpine image.
+    podSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 70
+      runAsGroup: 70
+      fsGroup: 70
+      fsGroupChangePolicy: OnRootMismatch
+      seccompProfile:
+        type: RuntimeDefault
+
+  clickhouse:
+    enabled: true
+    image:
+      repository: clickhouse/clickhouse-server
+      tag: "26.11.20.21"
+      pullPolicy: IfNotPresent
+    persistence:
+      enabled: true
+      size: 20Gi
+      storageClass: ""
+      accessModes:
+        - ReadWriteOnce
+    resources:
+      requests:
+        cpu: 250m
+        memory: 1Gi
+      limits:
+        memory: 4Gi
+    # Only skip user setup if the image supplies its own authentication.
+    skipUserSetup: false
+
+  nats:
+    enabled: true
+    image:
+      repository: nats
+      tag: "2.15.3"
+      pullPolicy: IfNotPresent
+    persistence:
+      enabled: true
+      size: 4Gi
+      storageClass: ""
+      accessModes:
+        - ReadWriteOnce
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    # The JetStream file store is bounded; a flood fills the stream and the
+    # publish answers 503 instead of growing the disk.
+    maxFileStore: 2GB
+
+  valkey:
+    enabled: true
+    # The password of the bundled instance. Left empty, the chart generates one
+    # in its Secret; set `existingSecret` (an immutable Secret) to manage it
+    # yourself. It goes into the clients' URL as it is, so it may only contain
+    # letters, digits and `-._~`.
+    existingSecret: ""
+    existingSecretKey: "password"
+    image:
+      repository: valkey/valkey
+      tag: "8.1.12-alpine3.24"
+      pullPolicy: IfNotPresent
+    persistence:
+      enabled: true
+      size: 1Gi
+      storageClass: ""
+      accessModes:
+        - ReadWriteOnce
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+
+  objectStorage:
+    enabled: true
+    image:
+      repository: rustfs/rustfs
+      tag: "1.0.7"
+      pullPolicy: IfNotPresent
+    clientImage:
+      repository: rustfs/rc
+      tag: "v0.1.38"
+    persistence:
+      enabled: true
+      size: 10Gi
+      storageClass: ""
+      accessModes:
+        - ReadWriteOnce
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    # The bucket and its CORS rule are created by a post-install hook.
+    bucket:
+      create: true
+      allowedOrigins:
+        - "*"

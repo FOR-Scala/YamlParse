@@ -1,0 +1,135 @@
+name: Build and deploy documentation
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '**/*.lean'
+      - 'blueprint/**'
+      - 'home_page/**'
+      - 'references.bib'
+      - 'lean-toolchain'
+      - 'lakefile.toml'
+      - 'lake-manifest.json'
+      - 'scripts/mathlib-cache-roots.sh'
+      - '.github/workflows/blueprint.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: documentation-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish_documentation:
+    # Ruby 3.4.3 is available on this runner image, unlike ubuntu-26.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    name: Build and deploy documentation
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Compute Mathlib cache roots
+        id: mathlib-cache-roots
+        shell: bash
+        run: bash scripts/mathlib-cache-roots.sh
+
+      # v3 caches only the transitive closure of Mathlib modules imported by this
+      # project. The roots hash changes only when the Mathlib import boundary changes.
+      - name: Restore Lean dependency cache
+        id: dependency-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .lake/packages
+          key: lake-packages-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ steps.mathlib-cache-roots.outputs.hash }}
+
+      - name: Restore project build cache
+        id: project-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .lake/build
+          key: lake-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('MorleyCategoricityTheorem.lean', 'MorleyCategoricityTheorem/**/*.lean', 'lakefile.toml') }}
+          restore-keys: |
+            lake-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+
+      - name: Set up Lean
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-github-cache: false
+          use-mathlib-cache: false
+
+      - name: Fetch selective Mathlib cache
+        if: steps.dependency-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mapfile -t roots < "${{ steps.mathlib-cache-roots.outputs.file }}"
+          echo "Fetching cache for ${#roots[@]} directly imported Mathlib modules and their dependencies."
+          ~/.elan/bin/lake exe cache get "${roots[@]}"
+
+      - name: Build project
+        run: ~/.elan/bin/lake build MorleyCategoricityTheorem checkdecls
+
+      - name: Check root import file
+        run: ~/.elan/bin/lake exe mk_all --check
+
+      - name: Report Lean dependency cache size
+        shell: bash
+        run: |
+          echo "Total package cache:"
+          du -sh .lake/packages
+          echo "Package build directories:"
+          du -sh .lake/packages/*/.lake/build 2>/dev/null | sort -h || true
+          echo "Package Git metadata:"
+          du -sh .lake/packages/*/.git 2>/dev/null | sort -h || true
+
+      - name: Save Lean dependency cache
+        if: steps.dependency-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .lake/packages
+          key: lake-packages-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ steps.mathlib-cache-roots.outputs.hash }}
+
+      - name: Save project build cache
+        if: steps.project-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .lake/build
+          key: lake-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('MorleyCategoricityTheorem.lean', 'MorleyCategoricityTheorem/**/*.lean', 'lakefile.toml') }}
+
+      - name: Build blueprint
+        uses: xu-cheng/texlive-action@22c04326a5d855880f9d39bb955138bf11c6df80 # v3
+        with:
+          docker_image: ghcr.io/xu-cheng/texlive-small:20250401@sha256:d3f65cc1473a6c0b60f08f4b5e6b8cb36f5f3cbee34bf28d342db5674c4fb25a
+          run: bash blueprint/ci-build.sh
+
+      - name: Check generated declaration list is committed
+        shell: bash
+        run: |
+          if ! git diff --exit-code -- blueprint/lean_decls; then
+            echo "blueprint/lean_decls is out of date; regenerate it with the pinned Blueprint CI environment and commit the result."
+            exit 1
+          fi
+
+      - name: Check blueprint declaration references
+        run: ~/.elan/bin/lake exe checkdecls blueprint/lean_decls
+
+      - name: Compile and deploy API documentation and homepage
+        uses: leanprover-community/docgen-action@dacc1acc2a3f532cc577266979ba9c36c7593f7c # 2026-10-05
+        with:
+          blueprint: false
+          homepage: home_page
+          ruby-version: default

@@ -1,0 +1,81 @@
+name: Conformance
+
+# Validates the PDF/A and PDF/UA output with veraPDF, which the unit tests cannot do: they only check the header and the
+# XMP. The commonmark spec suite runs with the normal tests (MarkdownSpecTests).
+on:
+  pull_request:
+    paths:
+      - src/**
+      - tests/**
+      - tools/ConformanceSamples/**
+      - .github/workflows/conformance.yml
+  push:
+    branches: [main]
+    paths:
+      - src/**
+      - tests/**
+      - tools/ConformanceSamples/**
+      - .github/workflows/conformance.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run; runs on main are never cancelled, so every merged commit gets a
+# result even when two pull requests merge close together.
+# A PR's newer push replaces its older run. Every push to main runs on its own: with one group for main, GitHub keeps
+# only the newest waiting run and cancels the others, so commits merged minutes apart got no result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  verapdf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+          # Keeps ~/.nuget/packages between runs. Every restore of src/PdfPecker fetches the API baseline release for
+          # package validation, so without the cache each job downloaded it from nuget.org again.
+          cache: true
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Build.props
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # The veraPDF version is pinned in the pom (org.verapdf.apps:cli), and the jars come from Maven Central.
+      - name: Fetch veraPDF
+        run: >
+          mvn -B -q -f tools/ConformanceSamples/verapdf/pom.xml dependency:copy-dependencies
+          -DoutputDirectory="$RUNNER_TEMP/verapdf"
+
+      - name: Generate sample PDFs
+        run: dotnet run -c Release --project tools/ConformanceSamples -- "$RUNNER_TEMP/samples"
+
+      # Fails on any rule that tools/ConformanceSamples/known-failures.txt does not list.
+      - name: Validate with veraPDF
+        run: python3 -I tools/ConformanceSamples/check.py "$RUNNER_TEMP/samples" "$RUNNER_TEMP/verapdf"
+
+      - name: Keep the samples
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-samples
+          path: ${{ runner.temp }}/samples
+          retention-days: 7

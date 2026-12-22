@@ -1,0 +1,497 @@
+# Valencian (Valencià) intent patterns
+# Executor names MUST match zh-CN.yaml exactly.
+#
+# AVL standard.  Valencian variety of Catalan ~8M speakers
+# (Comunitat Valenciana — València / Castelló / Alacant mainstream).
+# M0 (2026-05-01) — created as self-contained yaml to fix V1.1 GA
+# NLU primary-subtag fallback gap.
+#
+# Valencian vs Standard Catalan (ca-ES) divergence on consumer
+# voice-assistant register:
+#   * `hui` (Valencian "today") vs Standard `avui`
+#   * `ací` (Valencian "here") vs Standard `aquí`
+#   * `vesprada` (Valencian "afternoon") vs Standard `tarda`
+#   * `este moment` (Valencian) vs Standard `aquest moment`
+#   * tutoyer `perdona` default (vs Standard `perdoni` formal)
+#   * `entés` past participle vs Standard `entès`
+#
+# Anti-borrow contract enforced by tests/test_time_query_m0_anti_
+# borrow_grep.py:
+#   * ca-VA queryTime.patterns MUST NOT contain Standard `aquí` or
+#     `aquest moment` (regex_polite_words ALLOWED — shared atom)
+#   * ca-ES MUST NOT contain `hui` (Valencian today) — already
+#     anti-borrow asserted in DateQuery M9c
+# Mirrors DateQuery M9c ca-VA precedent.
+
+regex_polite_words:
+  # apology / polite (Valencian tutoyer default)
+  - perdona
+  - disculpa
+  - perdona'm
+  - per favor
+  - per favor
+  - si us plau
+  - si et plau
+  - sisplau
+  # imperative / verb forms (Valencian)
+  - digues
+  - digues-me
+  - dir-me
+  - dir-li
+  - digue'm
+  # modals (Valencian tutoyer)
+  - podries
+  - pots
+  - pots dir-me
+  - podries dir-me
+  # negative-interrogative / knowledge
+  - saps
+  - sabries
+  # connectors (Valencian — `tu` tutoyer)
+  - tu
+  - em
+  - me
+  # core query atoms
+  - quina hora és
+  - quina hora és ara
+  - quina hora és hui
+  - que hora és
+  - l'hora
+embedding_model: "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+
+# date_query per-action whitelist (Valencian-specific vocabulary).
+regex_action_whitelist:
+  date_query:
+    - "quin dia"
+    - "quina data"
+    - "quin dia és"
+    - "quina data és"
+    - "quina és la data"
+    - "quin dia de la setmana"
+    - "a quants som"
+    - "a quin dia"
+    - "quina data tenim"
+    - "la data d'hui"
+    - "hui"
+    - "demà"
+    - "ahir"
+    - "despús-demà"
+    - "despús-ahir"
+    # Valencian time-deictic markers
+    - "ací"
+    # weekdays
+    - "dilluns"
+    - "dimarts"
+    - "dimecres"
+    - "dijous"
+    - "divendres"
+    - "dissabte"
+    - "diumenge"
+    # months
+    - "gener"
+    - "febrer"
+    - "març"
+    - "abril"
+    - "maig"
+    - "juny"
+    - "juliol"
+    - "agost"
+    - "setembre"
+    - "octubre"
+    - "novembre"
+    - "desembre"
+    # modal atoms (Valencian tutoyer)
+    - "em pots dir"
+    - "podries dir-me"
+    - "pots dir-me"
+
+regex_action_numeric_exempt:
+  - date_query
+
+intents:
+  queryTime:
+    enabled: true
+    label: "Quina hora és"
+    # M0 (2026-05-01) — Valencian shared `quina hora és` core +
+    # `hui` flagship (Valencian today, vs Standard `avui`) +
+    # `ací` flagship (Valencian here, vs Standard `aquí`) +
+    # tutoyer `perdona` (vs Standard `perdoni`).  Standard-only
+    # `aquí` / `aquest moment` excluded from patterns (M0 anti-
+    # borrow contract Part 6.5).
+    patterns:
+      - quina hora és
+      - quina hora és ara
+      - quina hora és hui
+      - digues-me l'hora
+      - l'hora si us plau
+      - 'que hora és'
+      - "podries dir-me l'hora"
+      - "quina és l'hora"
+      - "perdona quina hora és"
+      - "quina hora és ací"
+    executor: time_query
+    regex_patterns:
+      # Apology prefix + Valencian core (tutoyer)
+      - pattern: "^(perdona|disculpa|perdona'm)[ ,]*(quina hora és|quina hora és ara|quina hora és hui|que hora és)[?¿!¡.]*$"
+        slots: []
+        tests:
+          positive:
+            - 'perdona quina hora és'
+            - 'perdona, quina hora és'
+            - 'disculpa que hora és'
+            - 'perdona quina hora és ara'
+            - 'disculpa quina hora és hui'
+            - "perdona'm quina hora és"
+          negative:
+            - 'perdona el retard'
+            - 'perdona, quina hora és la reunió'
+            - "disculpa on és l'estació"
+      # Modal `podries / pots dir-me` + core (Valencian tutoyer)
+      - pattern: "^(podries|pots)[ ,]*dir-me[ ,]*(l'hora|quina hora és)[?¿!¡.]*$"
+        slots: []
+        tests:
+          positive:
+            - "podries dir-me l'hora"
+            - "pots dir-me l'hora"
+            - "podries dir-me quina hora és"
+            - "pots dir-me quina hora és"
+          negative:
+            - "podries dir-me l'adreça"
+            - "pots dir-me on"
+      # `Saps / sabries` + core
+      - pattern: "^(saps|sabries)[ ,]*(quina hora és|l'hora|que hora és)[?¿!¡.]*$"
+        slots: []
+        tests:
+          positive:
+            - "saps quina hora és"
+            - "saps l'hora"
+            - "sabries que hora és"
+            - "saps que hora és"
+          negative:
+            - "saps on és"
+            - "saps el camí"
+      # Valencian `hui` modifier
+      - pattern: "^(quina hora és|que hora és)( hui| ara)[?¿!¡.]*$"
+        slots: []
+        tests:
+          positive:
+            - 'quina hora és hui'
+            - 'quina hora és ara'
+            - 'que hora és hui'
+            - 'que hora és ara'
+          negative:
+            - 'quina hora és la reunió'
+            - 'que hora és el partit'
+    examples:
+      - 'perdona, quina hora és'
+      - "podries dir-me l'hora"
+      - 'saps quina hora és'
+      - "tens l'hora"
+      - "l'hora si us plau"
+      - 'quina hora és hui'
+      - "em pots dir l'hora"
+      - "saps l'hora"
+      - "quina hora és ací"
+      - "digues-me l'hora si us plau"
+  queryDate:
+    enabled: true
+    label: "Quina data és"
+    examples:
+      - quin dia és hui
+      - a quin dia estem hui
+      - quina és la data d'hui
+      - em pots dir quin dia és
+      - podries dir-me la data
+      - "digue'm la data d'hui"
+      - quina data tenim
+      - quin dia és demà
+      - a quants som
+      - la data si us plau
+    patterns:
+      - quin dia és hui
+      - quina data és hui
+      - quin dia de la setmana
+      - quina data
+      - "la data d'hui"
+    regex_patterns:
+      # Dim 1: polite prefix + interrogative core (Valencian tutoyer)
+      - pattern: "^(perdona|disculpa|perdona'm)[ ,]*(quin dia|quina data|quin dia és|quina data és|quina és la data|quin dia de la setmana|a quants som|a quin dia|quina data tenim)( hui| demà| ahir)?\\s*[?!.]?$"
+        slots: []
+        tests:
+          positive:
+            - 'perdona quin dia és'
+            - 'disculpa a quants som'
+            - 'perdona quina data és hui'
+            - 'disculpa quin dia de la setmana'
+            - 'perdona quina data tenim'
+            - "perdona'm quin dia és hui"
+          negative:
+            - 'perdona quin dia és la festa'
+            - 'disculpa quina data té el casament'
+            - 'perdona quin dia estaràs lliure'
+
+      # Dim 2: bare interrogative — anchored
+      - pattern: "^(quin dia|quina data|quin dia és|quina data és|quina és la data|quin dia de la setmana|a quants som|a quin dia|quina data tenim|la data d'hui)( hui| demà| ahir)?\\s*[?!.]?$"
+        slots: []
+        tests:
+          positive:
+            - 'quin dia és hui'
+            - 'quin dia és'
+            - 'quina data és hui'
+            - 'a quants som'
+            - 'a quin dia'
+            - 'quina és la data'
+            - 'quina data tenim'
+            - "la data d'hui"
+          negative:
+            - 'quin dia és la reunió'
+            - 'quina data té la boda'
+            - 'qualsevol dia em va bé'
+            - 'el 3 de maig és el meu aniversari'
+
+      # Dim 3: month/day absolute (numeric-exempt)
+      - pattern: "^(el )?(?P<day>\\d+) de (?P<month>gener|febrer|març|abril|maig|juny|juliol|agost|setembre|octubre|novembre|desembre)\\s*(quin dia és|quina data és|a quants som)?\\s*[?!.]?$"
+        slots: [day, month]
+        tests:
+          positive:
+            - 'el 3 de maig quin dia és'
+            - '3 de maig quin dia és'
+            - 'el 31 de desembre quina data és'
+            - 'el 1 de gener quin dia és'
+          negative:
+            - 'el 3 de maig és el meu aniversari'
+            - "el 31 de desembre és cap d'any"
+            - 'el 1 de gener vaig a parís'
+    executor: date_query
+  setAlarm:
+    enabled: false
+    label: "Alarma/Temporitzador"
+    regex_patterns:
+      - pattern: "(?:recorda[-\\s]m|avisa[-\\s]m)\\s*d'ací\\s*(?P<minutes>\\d+)\\s*minuts?"
+        slots: [minutes]
+      - pattern: "(?:recorda[-\\s]m|avisa[-\\s]m)\\s*d'ací\\s*(?P<hours>\\d+)\\s*hores?"
+        slots: [hours]
+      - pattern: '(?:posa|configura)\s*(?:un)?\s*(?:temporitzador|cronòmetre)\s*de\s*(?P<minutes>\d+)\s*minuts?'
+        slots: [minutes]
+      - pattern: "(?:posa|configura)\\s*(?:una)?\\s*alarma\\s*(?:a|per a les)\\s*les\\s*\\d{1,2}(?::\\d{2})?"
+        slots: []
+      - pattern: "(?:desperta[-\\s]m)\\s*a\\s*les\\s*\\d{1,2}(?::\\d{2})?"
+        slots: []
+      - pattern: '(?:posa|configura)\s*(?:una|un)?\s*(?:alarma|temporitzador|recordatori)\s*$'
+        slots: []
+    executor: alarm
+  cancelAlarm:
+    enabled: false
+    label: "Cancel·la alarma"
+    patterns:
+      - cancel·la l'alarma
+      - cancel·la el temporitzador
+      - cancel·la el recordatori
+      - lleva l'alarma
+      - cancel·la totes les alarmes
+    executor: alarm_cancel
+  volumeUp:
+    enabled: true
+    label: "Apuja el volum"
+    examples:
+      - apuja el volum
+      - més fort
+      - pots parlar més fort
+      - podries parlar més fort
+      - no et sent bé
+      - apuja una miqueta
+      - fes-ho més fort
+      - una miqueta més alt per favor
+      - parla més alt
+      - puja una miqueta el volum
+      # M3b Romance cohort native phrase ship (2026-05-05) — Valencian
+      - puja el so
+      - puja la veu
+      - posa més alt
+      - puja més fort
+      - augmenta el so
+    patterns:
+      - apuja el volum
+      - més fort
+      - augmenta el volum
+      - puja el volum
+      - més volum
+      # M3b Romance cohort native phrase ship (2026-05-05) — Valencian fork
+      - puja el so
+      - puja la veu
+      - posa més alt
+      - puja més fort
+      - augmenta el so
+    executor: volume_up
+  volumeDown:
+    enabled: true
+    label: "Abaixa el volum"
+    examples:
+      - abaixa el volum
+      - més fluix
+      - pots parlar més fluix
+      - podries parlar més baix
+      - és massa fort
+      - abaixa una miqueta
+      - fes-ho més fluix
+      - una miqueta més baix per favor
+      - parla més baix
+      - baixa una miqueta el volum
+      # M3b Romance cohort native phrase ship (2026-05-05) — Valencian
+      - baixa el so
+      - posa més baix
+      - baixa la veu
+      - baixa més fluix
+      - redueix el so
+    patterns:
+      - abaixa el volum
+      - més fluix
+      - baixa el volum
+      - redueix el volum
+      - menys volum
+      # M3b Romance cohort native phrase ship (2026-05-05) — Valencian fork
+      - baixa el so
+      - posa més baix
+      - baixa la veu
+      - baixa més fluix
+      - redueix el so
+    executor: volume_down
+  volumeSet:
+    enabled: true
+    label: "Ajusta el volum"
+    examples:
+      - posa el volum a 50
+      - ajusta el volum al 80
+      - volum al 30
+      - canvia el volum a 60
+      - posa el so al 40
+      - deixa el volum a 25
+      - volum 70
+      - posa el volum al 90 per cent
+      - ajusta el so al 45
+      - baixa el volum a 20
+      # M3b Romance cohort native phrase ship (2026-05-05) — Valencian
+      - posa el so a 50
+      - configura el volum al 70
+      - posa el volum a 30
+      - configura el so al 80 per cent
+      - posa el so al 25
+    regex_patterns:
+      - pattern: '(?:posa|ajusta|configura)?\s*(?:el)?\s*volum\s*(?:a|al)\s*(?P<level>\d+)(?:\s*per\s*cent)?'
+        slots: [level]
+      # M3b Romance cohort native regex ship (2026-05-05) — D-M3b-6 ca-VA NEW (Valencian)
+      - pattern: '(?:posa|configura)\s*(?:el)?\s*(?:so|volum)\s*(?:a|al)\s*(?P<level>\d+)(?:\s*per\s*cent)?'
+        slots: [level]
+    executor: volume_set
+  volumeMute:
+    enabled: false
+    label: "Silencia"
+    examples:
+      # M3b Romance cohort native phrase ship (2026-05-05) — dual-track dead config sentinel (Valencian)
+      - silenci
+      - silencia
+      - calla
+      - sense so
+      - quita el so
+      - posa en silenci
+      - talla el so
+      - so apagat
+    patterns:
+      - silenci
+      - silencia
+      - calla
+      - sense so
+      # M3b Romance cohort native phrase ship (2026-05-05) — Valencian fork
+      - quita el so
+      - posa en silenci
+      - talla el so
+      - so apagat
+      - silenciar
+    executor: volume_mute
+  volumeUnmute:
+    enabled: false
+    label: "Activa el so"
+    examples:
+      # M3b Romance cohort native phrase ship (2026-05-05) — dual-track dead config sentinel (Valencian)
+      - activa el so
+      - torna el so
+      - lleva el silenci
+      - posa el so
+      - treu el silenci
+      - obri el so
+      - amb so
+      - so retornat
+    patterns:
+      - activa el so
+      - torna el so
+      - lleva el silenci
+      # M3b Romance cohort native phrase ship (2026-05-05) — Valencian fork
+      - posa el so
+      - treu el silenci
+      - obri el so
+      - amb so
+      - so retornat
+    executor: volume_unmute
+
+# ── voiceprint_enrollment (Phase B6 ship — VEI v1.0) ────────────────────
+# Authoritative source: clawspeech/docs/i18n/voiceprint-enrollment-corpus-contract.md::ca-VA
+# Native review: avg 4.88 / min 4.3 / 2026-05-19 (notes/voiceprint-enrollment-v1/phaseB6-ca-VA-native-review.md)
+voiceprint_enrollment:
+  enabled: true
+  register_new:
+    patterns:
+      - "recorda la meua veu"
+      - "guarda la meua veu"
+      - "xerra el meu nom"
+      - "apunta la meua veu"
+      - "arreplega la meua veu"
+      - "desa la meua veu"
+      - "per favor, recorda la meua veu"
+      - "xerra el meu nom, va"
+      - "afig un parlant nouet"
+      - "afig un nou parlant més"
+      - "apunta un parlant"
+      - "apunta un parlant nouet, che"
+      - "xé, afig un parlant"
+      - "afig un parlant, va"
+    regex_patterns:
+      - pattern: '^(per favor,?\s+|si vol,?\s+|si us plau,?\s+)?(recorda|guarda|apunta|arreplega|desa|memoritza)\s+(la\s+meua)\s+veu\s*(,\s*va)?\s*$'
+    asr_tolerance_patterns:
+      - "recorda la meua veu"
+      - "guarda la meua veu"
+      - "xerra el meu nom"
+      - "apunta la meua veu"
+      - "arreplega la meua veu"
+      - "desa la meua veu"
+      - "per favor recorda la meua veu"
+      - "recorda la meva veu"
+  append_to_existing:
+    patterns:
+      - "apunta una altra veu"
+      - "apunta la veu de la meua mare"
+      - "arreplega la veu del meu pare"
+      - "apunta la veu de Bob"
+      - "afig la veu d'Anna"
+      - "enregistra una altra veu"
+    regex_patterns:
+      - pattern: '^apunta la veu de\s+(?P<speaker_name>[A-Za-zÀ-ÿ·]{1,30}?)\s*$'
+      - pattern: '^arreplega la veu de\s+(?P<speaker_name>[A-Za-zÀ-ÿ·]{1,30}?)\s*$'
+      - pattern: "^afig la veu d['e]?\\s*(?P<speaker_name>[A-Za-zÀ-ÿ·]{1,30}?)\\s*$"
+      - pattern: '^xerra el nom de\s+(?P<speaker_name>[A-Za-zÀ-ÿ·]{1,30}?)\s*$'
+      - pattern: '^desa la veu de\s+(?P<speaker_name>[A-Za-zÀ-ÿ·]{1,30}?)\s*$'
+    asr_tolerance_patterns:
+      - "apunta una altra veu"
+      - "apunta la veu de la meua mare"
+      - "afig la veu d Anna"
+  negative_patterns:
+    - "recorda comprar pa"
+    - "enregistra esta reunió hui"
+    - "desa este arxiu"
+    - "quina hora és hui"
+    - "apunta esta direcció"
+    - "recorda dir-li al pare que esta vesprada arribe tard"
+    - "apunta a l'agenda la cita del metge per a la vesprada"
+    - "crec que la xiqueta es deia Empar i no Amparo"
+    - "amaga les claus baix del coixí del xiquet"
+    - "avisa la meua germana que ja eixim cap a Castelló"
+  same_name_rejection_voice_text: "Ja hi ha dues persones que es diuen {name}; per favor, tria'n una al panell."

@@ -1,0 +1,47 @@
+triage_issue:
+  stage: triage
+  image: python:3.12
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ISSUE_IID'
+      when: manual
+    - when: never
+  script:
+    - |
+      set -euo pipefail
+      python3 .gitlab/scripts/prepare_issue_triage_context.py \
+        --project "${CI_PROJECT_PATH:-${CI_PROJECT_ID}}" \
+        --issue "$ISSUE_IID" \
+        --event-name "${AICODINGFLOW_EVENT_NAME:-web}" \
+        --event-path "${CI_EVENT_PATH:-}" \
+        --agent-login "${AGENT_LOGIN:-${GITLAB_USER_LOGIN:-}}" \
+        --ci-output triage.env
+
+      if ! grep -q '^should_run=true$' triage.env; then
+        cat triage.env
+        exit 0
+      fi
+
+      if [ -z "${CODEX_TRIAGE_COMMAND:-}" ]; then
+        echo "CODEX_TRIAGE_COMMAND must be set and must write triage_result.json" >&2
+        exit 1
+      fi
+      eval "$CODEX_TRIAGE_COMMAND"
+
+      python3 .gitlab/scripts/validate_issue_triage_result.py \
+        triage_result.json \
+        --context triage_context.json
+      python3 .gitlab/scripts/apply_issue_triage_result.py \
+        --project "${CI_PROJECT_PATH:-${CI_PROJECT_ID}}" \
+        --context triage_context.json \
+        --result triage_result.json \
+        --post-comment
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - triage_context.json
+      - issue_comments.txt
+      - issue_templates.txt
+      - dedupe_candidates.json
+      - triage_result.json
+      - triage.env

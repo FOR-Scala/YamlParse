@@ -1,0 +1,111 @@
+name: 🪟 raven Windows app build
+description: >-
+  Builds, packages, audits and smoke tests Raven for Windows on the native resources this run's
+  Windows native job uploaded, and uploads the unsigned installer as an artifact named for the
+  commit. The caller checks out that commit first.
+
+# The 🎬 Build Raven Windows app job of pull-request-checks.yml.
+# Forge bundles the addon and libmpv (stage:mpv), so the job waits for the Windows native build.
+#
+# What an earlier run already made on exactly these inputs is not made again: the `pass` the
+# keys job found names the run and the commit that hold it, and the steps here download that
+# run's artifacts beside the checkout, skip the work, and upload them again under this commit's
+# name. A download that fails does the work as if nothing had been found.
+inputs:
+  sha:
+    description: The commit that was checked out, which the artifacts are named for.
+    required: true
+  pass:
+    description: >-
+      JSON, this job's entry in the keys job's `passes`: its `key`, and the `run` and `sha` of
+      what an earlier run made when it `passed`.
+    required: false
+    default: 'null'
+
+runs:
+  using: composite
+  steps:
+    - name: 📥 The unsigned Raven an earlier run made
+      id: earlier-0
+      if: fromJSON(inputs.pass).passed && fromJSON(inputs.pass).run != github.run_id
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: raven-player-win32-x64-${{ fromJSON(inputs.pass).sha }}
+        run-id: ${{ fromJSON(inputs.pass).run }}
+        github-token: ${{ github.token }}
+        path: ${{ runner.temp }}/earlier/raven-player-win32-x64
+
+    # Reused only when everything this job uploads came down. A run started again finds its
+    # own entry, which the downloads above skip: starting every job again drops the artifacts
+    # its attempt before uploaded, so the job builds and uploads them again.
+    - name: ♻️ Reuse the earlier run's work
+      id: earlier
+      if: steps.earlier-0.outcome == 'success'
+      shell: bash
+      env:
+        EARLIER_RUN: ${{ fromJSON(inputs.pass).run }}
+      run: |
+        echo "reused=true" >> "$GITHUB_OUTPUT"
+        echo "::notice title=Already built::Run $EARLIER_RUN made this on the same inputs; nothing is built again."
+
+    # Bun's version comes from `packageManager` in package.json.
+    - name: 🍞 Set up Bun
+      if: steps.earlier.outputs.reused != 'true'
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: package.json
+
+    - name: 📦 Install
+      if: steps.earlier.outputs.reused != 'true'
+      uses: ./.github/actions/bun-install
+
+    # The DLL, the addon and their provenance, back where the native job built them.
+    - name: 📥 Windows native resources
+      if: steps.earlier.outputs.reused != 'true'
+      uses: actions/download-artifact@v8
+      with:
+        name: raven-native-win32-x64-${{ inputs.sha }}
+        path: libs/raven/mpv/resources/win32-x64
+
+    # Builds the web app first, which the packaged app serves from its resources.
+    - name: 🏗️ Build desktop app
+      if: steps.earlier.outputs.reused != 'true'
+      shell: bash
+      run: bunx nx run @raven/desktop:build
+
+    # Squirrel's setup exe and the portable zip, unsigned.
+    - name: 📦 Make the unsigned installer
+      if: steps.earlier.outputs.reused != 'true'
+      shell: bash
+      run: bunx nx run @raven/desktop:make
+
+    # Every addon and DLL of the engine is x64, the addon loads only Windows, libmpv and
+    # Node, and libmpv is the one the lock pins.
+    - name: 🔎 Audit the packaged app
+      if: steps.earlier.outputs.reused != 'true'
+      shell: bash
+      run: bunx nx run @raven/desktop:audit:bundle
+
+    # Launches the packaged app with no test hooks and checks it starts and quits cleanly.
+    - name: 🚬 Smoke the packaged app
+      if: steps.earlier.outputs.reused != 'true'
+      shell: bash
+      run: bunx nx run @raven/desktop:smoke:packaged
+
+    # The unsigned installer and zip, for trying the PR's build by hand.
+    - name: 📤 Unsigned Raven
+      uses: actions/upload-artifact@v7
+      with:
+        name: raven-player-win32-x64-${{ inputs.sha }}
+        path: ${{ steps.earlier.outputs.reused == 'true' && format('{0}/earlier/raven-player-win32-x64', runner.temp) || 'apps/raven/desktop/out/make' }}
+        if-no-files-found: error
+
+    # The last step, so only a job whose every step passed is remembered, under this run and
+    # the commit its artifacts are named for. A job with no key remembers nothing.
+    - name: ⚡ Remember the pass
+      if: steps.earlier.outputs.reused != 'true' && fromJSON(inputs.pass).key
+      uses: ./.github/actions/remember-pass
+      with:
+        key: ${{ fromJSON(inputs.pass).key }}
+        sha: ${{ inputs.sha }}

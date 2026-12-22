@@ -1,0 +1,88 @@
+name: Release (PyPi, DockerHub)
+on:
+  release:
+    types: [published]
+
+env:
+  IMAGE: &image seccerts/sec-certs
+
+jobs:
+  pypi_release:
+    name: Release on PyPi
+    runs-on: ubuntu-22.04
+    #if: github.repository == 'crocs-muni/sec-certs'
+    environment:
+      name: pypi
+      url: https://pypi.org/project/sec-certs/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          python-version: "3.10"
+          enable-cache: true
+      - name: Build
+        run: uv build
+      - name: Publish package to PyPI
+        run: uv publish
+
+  # For each target, github-builder builds amd64 and arm64 natively,
+  # signs provenance and generates an SBOM.
+  docker_release:
+    name: ${{ matrix.target }}
+    if: github.repository == 'crocs-muni/sec-certs'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: slim
+            suffix: ""
+          - target: jupyter
+            suffix: "-jupyter"
+          - target: docling
+            suffix: "-docling"
+    uses: docker/github-builder/.github/workflows/build.yml@bb1eb9fb69408ac52395fb21f49c6b52d564529a # v1.20.0
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      output: image
+      push: true
+      platforms: linux/amd64,linux/arm64
+      sbom: true
+      target: ${{ matrix.target }}
+      meta-images: *image
+      meta-tags: type=ref,event=tag
+      meta-flavor: suffix=${{ matrix.suffix }},onlatest=true
+      build-args: |
+        SETUPTOOLS_SCM_PRETEND_VERSION_FOR_SEC_CERTS=${{ github.event.release.tag_name }}
+    secrets:
+      registry-auths: |
+        - registry: docker.io
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+
+  dockerhub_description:
+    name: Update Docker Hub description
+    if: github.repository == 'crocs-muni/sec-certs'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: Check out README for the description
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          sparse-checkout: README.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Update dockerhub description
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+          repository: ${{ env.IMAGE }}

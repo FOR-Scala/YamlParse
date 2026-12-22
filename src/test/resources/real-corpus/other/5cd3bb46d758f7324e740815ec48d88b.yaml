@@ -1,0 +1,59 @@
+name: End-to-End Tests
+description: 'An action to run End-to-End Tests'
+
+inputs:
+  mysql-version:
+    description: 'MySQL version'
+    required: true
+  k8s-version:
+    description: 'K8s version'
+    required: true
+  name:
+    description: 'Name of the action'
+    required: true
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: go.mod
+        cache: true
+    - name: Setup Aqua
+      uses: ./.github/actions/setup-aqua
+    - run: |
+        swapon > swapon.txt
+        sudo swapoff -a
+        cat swapon.txt | tail -n+2 | awk '$2=="file" {print $1}' | sudo xargs --no-run-if-empty rm
+      shell: bash
+    - run: sudo mkdir /mnt/local-path-provisioner0 /mnt/local-path-provisioner1 /mnt/local-path-provisioner2
+      shell: bash
+    # All kind nodes share the host kernel's AIO limit. Many mysqld instances running
+    # in parallel exceed the default and InnoDB fails to start with io_setup() EAGAIN.
+    - run: sudo sysctl -w fs.aio-max-nr=1048576
+      shell: bash
+    - name: Setup test cluster
+      working-directory: e2e
+      env:
+        KUBERNETES_VERSION: ${{ inputs.k8s-version }}
+        MYSQL_VERSION: ${{ inputs.mysql-version }}
+      run: make start KUBERNETES_VERSION="$KUBERNETES_VERSION" MYSQL_VERSION="$MYSQL_VERSION" KIND_CONFIG=kind-config_actions.yaml
+      shell: bash
+    - env:
+        MYSQL_VERSION: ${{ inputs.mysql-version }}
+      run: make test MYSQL_VERSION="$MYSQL_VERSION"
+      working-directory: e2e
+      shell: bash
+    - run: make logs
+      working-directory: e2e
+      if: always()
+      shell: bash
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: always()
+      with:
+        name: logs-${{inputs.name}}-${{ inputs.k8s-version }}-${{ inputs.mysql-version }}.tar.gz
+        path: e2e/logs.tar.gz
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: always()
+      with:
+        name: ginkgo-report-${{inputs.name}}-${{ inputs.k8s-version }}-${{ inputs.mysql-version }}
+        path: e2e/report.json

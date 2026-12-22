@@ -1,0 +1,94 @@
+---
+# ==================================================================================================
+#
+# Gather some information.  This is always done, as it'll create groups used later in this playbook.
+#
+# ==================================================================================================
+- name: "Configure the environment for basic host configuration."
+  hosts: all:!localhost
+  ignore_unreachable: yes
+  roles:
+    - role: bloodymage.autonomy.config_environment
+      tags:
+        - always
+
+- name: "Upgrade All hosts."
+  hosts: all:!localhost:!wifi_access_points:!printers:!public_zone:!virtual_hosts
+  roles:
+    - role: bloodymage.autonomy.maintenance
+      vars:
+        __maintenance_tasks: "upgrade"
+      when:
+        - autonomy_virtual_host is falsy
+        - ansible_connection != "local"
+      tags:
+        - upgrade
+
+- import_playbook: "all_linux_init.yml"
+
+# ==================================================================================================
+#
+# Configure setting applicable to ALL hosts.
+#
+# ==================================================================================================
+- name: "Basic host configuration for all hosts."
+  hosts: all:!localhost:!wifi_access_points:!printers:!public_zone:!virtual_hosts
+  strategy: linear
+  roles:
+    - role: bloodymage.autonomy.hostname
+      when:
+        - autonomy_virtual_host is falsy
+        - ansible_connection != "local"
+      tags:
+        - hostname
+    - role: bloodymage.autonomy.users
+      vars:
+        autonomy_user_dotfiles_users:
+          - "{{ autonomy_users }}"
+        autonomy_user_dotfiles_home: "/home"
+        __user_tasks: "sysusers"
+      when:
+        - autonomy_users is defined
+        - ansible_connection != "local"
+      tags:
+        - users
+    - role: bloodymage.autonomy.hosts
+      when:
+        - ansible_network_os is not defined
+        - ansible_connection != "local"
+      tags:
+        - hosts
+    - role: bloodymage.autonomy.emacs
+      when:
+        - autonomy_enable_emacs
+        - ansible_connection != "local"
+        - ansible_network_os is not defined
+      tags:
+        - emacs
+    - role: bloodymage.autonomy.unzip
+      when:
+        - ansible_connection != "local"
+        - (autonomy_dodca_install or autonomy_enable_unzip)
+        - ansible_network_os is not defined
+      tags:
+        - unzip
+
+- name: "Install certificates on all hosts."
+  hosts: all:!localhost:!public_zone
+  roles:
+    - role: bloodymage.autonomy.ownca
+      vars:
+        __ownca_tasks: "hostcerts"
+      tags:
+        - regenerate-ownca
+        - ownca
+        - ownca-host-certs
+        - ownca-host-certificates
+    # - role: bloodymage.autonomy.dodca
+    #   when:
+    #     - ansible_connection != "local"
+    #     - autonomy_dodca_install
+    #   tags:
+    #     - dodca
+
+- import_playbook: "all_linux.yml"

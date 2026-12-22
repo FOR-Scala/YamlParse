@@ -1,0 +1,81 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quantum-kc-demo
+  namespace: quantum
+  labels:
+    app: quantum-kc-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quantum-kc-demo
+  template:
+    metadata:
+      labels:
+        app: quantum-kc-demo
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "5000"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+      - name: quantum-tie
+        image: ghcr.io/kproche/quantum-kc-demo:v0.4.0
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 5000
+          name: http
+        env:
+        - name: POD_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+        - name: PORT
+          value: "5000"
+        - name: QUANTUM_BACKEND
+          value: "local"
+        - name: QUANTUM_QUBITS
+          value: "5"
+        - name: FLASK_ENV
+          value: "production"
+        - name: TZ
+          value: "America/Los_Angeles"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5000
+          initialDelaySeconds: 15
+          periodSeconds: 20
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 5000
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        resources:
+          requests:
+            memory: "1Gi" #"512Mi"
+            cpu: "250m"
+          limits:
+            memory: "4Gi" #"2Gi"
+            cpu: "1000m"
+        volumeMounts:
+        - name: credentials
+          mountPath: /app/credentials
+        - name: svg-output
+          mountPath: /app/files/svg
+        - name: qiskit-config
+          mountPath: /home/quantum/.qiskit
+      volumes:
+      - name: credentials
+        emptyDir: {}
+      - name: svg-output
+        emptyDir: {}
+      - name: qiskit-config
+        persistentVolumeClaim:
+          claimName: quantum-qiskit-config

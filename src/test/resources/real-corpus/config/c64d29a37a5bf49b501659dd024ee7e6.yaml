@@ -1,0 +1,55 @@
+# ============================================================================
+#  DCE-MRI  ->  FTV  ->  Radiomics   unified parameter file
+#  Edit this file, then run:   python main.py --task <ftv|radiomics|all>
+# ============================================================================
+
+# ---- Which task main.py should run when --task is not given on CLI ----
+task: all                       # ftv | radiomics | all
+
+# ---- Root that holds one sub-folder per patient (see README for layout) ----
+dataset_root: "Y:/Jeffrey/data/example_dataset"
+
+# ---- Where results (feature tables, logs) are written ----
+output_dir: "Y:/Jeffrey/codebase/dcemri_ftv_radiomics_pipeline/output"
+
+# List the patient folder names to process. Leave empty ([]) to auto-discover
+# every sub-folder found under dataset_root.
+patients: []
+
+# ===========================================================================
+#  1) FTV computation  (wraps vendor/ftv/FTV_analysis.py : FTV_generation)
+# ===========================================================================
+ftv:
+  dataset_name: "Custom"        # ISPY1 | ISPY2 | Duke_Breast | Custom
+  time_point: "T0"              # visit used for the segmentation file suffix
+  PE_threshold: 70              # Percent Enhancement threshold (%)  (I-SPY = 70)
+  SER_threshold: 0              # Signal Enhancement Ratio threshold (I-SPY = 0)
+  early_contrast_time: 2.5      # minutes post-injection for the "early" phase
+  post_contrast_time: 7.5       # minutes post-injection for the "late" phase
+  manual_VOI_threshold: 1       # label value that defines the analysis VOI box
+
+  # File names expected INSIDE each patient folder (SimpleITK-readable, .mha).
+  # {phase} is filled from the phase list below.
+  pre_contrast_file:  "DCE_MRIT0_Phase_0.mha"
+  early_contrast_file: "DCE_MRIT0_Phase_1.mha"
+  late_contrast_file:  "DCE_MRIT0_Phase_3.mha"
+  segmentation_file:   "segmentation_MRIT0.mha"
+
+  # Optional per-patient acquisition-time table:
+  #   <dataset_root>/time_information/<dataset_name>/<patient>_time.csv
+  # with columns: name_tag, acquisition_time_difference(s)
+  # When absent, the pre/early/late files above are used directly.
+  use_time_table: false
+
+# ===========================================================================
+#  2) Radiomics extraction  (simple direct pyradiomics, image + FTV mask)
+# ===========================================================================
+radiomics:
+  # Image the features are computed on (usually the early post-contrast phase)
+  image_file: "DCE_MRIT0_Phase_1.mha"
+  # Mask to use as ROI. "FTV_mask_final.mha" is produced by the ftv task.
+  mask_file: "FTV_mask_final.mha"
+  # pyradiomics extraction settings (bin width, filters, feature classes ...)
+  extraction_params: "Y:/Jeffrey/codebase/dcemri_ftv_radiomics_pipeline/vendor/ftv/exampleMR_3mm.yaml"
+  # Output CSV (one row per patient) written under output_dir
+  feature_table: "radiomics_features.csv"

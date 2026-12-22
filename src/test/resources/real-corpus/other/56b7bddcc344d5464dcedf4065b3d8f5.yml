@@ -1,0 +1,40 @@
+---
+common_tools_packages:
+  - neovim
+  - htop
+  - fastfetch
+  - bat
+  - tmux
+  - traceroute
+  - tcpdump
+  - net-tools # netstat, ifconfig, route, arp - same package name on apt/dnf
+  - tree
+  - bash-completion # tab completion for docker compose, systemctl...; cloud images lack it
+
+# Same tool, different package name per distro - merged into
+# common_tools_packages in tasks/main.yml.
+common_tools_packages_by_os_family:
+  Debian:
+    - bind9-dnsutils # nslookup, dig, host
+    - mtr-tiny
+    - netcat-openbsd
+  RedHat:
+    - bind-utils # nslookup, dig, host
+    - mtr
+    - nmap-ncat
+
+# Off on hosts that set their own PS1.
+common_tools_color_prompt: true
+
+# Colors the whole prompt (user@host and path) by environment. Set prompt_env per
+# host (prod, test...); empty = Fedora's default: green, magenta for root. Needs
+# the color prompt.
+prompt_env: ""
+# ANSI foreground per environment; any other name is shown in white (37)
+common_tools_prompt_env_colors:
+  prod: "31"   # red
+  test: "33"   # yellow
+# The same for root (also bold): the bright variant of each color, white (97) otherwise
+common_tools_prompt_env_root_colors:
+  prod: "91"   # bright red
+  test: "93"   # bright yellow

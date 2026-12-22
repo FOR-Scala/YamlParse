@@ -1,0 +1,35 @@
+#
+# Copyright IBM Corp. All Rights Reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+- name: Start PostgreSQL databases
+  ansible.builtin.import_playbook: lfdt.chaguar.postgres.start
+
+- name: Start YugabyteDB clusters
+  ansible.builtin.import_playbook: lfdt.chaguar.yugabyte.start
+
+- name: Start Fabric CA servers
+  ansible.builtin.import_playbook: lfdt.chaguar.fabric_ca_server.start
+
+- name: Start Chaguar Orderer
+  ansible.builtin.import_playbook: lfdt.chaguar.orderer.start
+
+- name: Start LFDT Chaguar Committer
+  ansible.builtin.import_playbook: lfdt.chaguar.committer.start
+
+- name: Start LFDT Chaguar Block Explorer
+  ansible.builtin.import_playbook: lfdt.chaguar.block_explorer.start
+
+- name: Start LFDT Chaguar EVM
+  ansible.builtin.import_playbook: lfdt.chaguar.evm.start
+
+- name: Start Monitoring
+  ansible.builtin.import_playbook: lfdt.chaguar.monitoring.start
+
+- name: Start Loadgen
+  ansible.builtin.import_playbook: lfdt.chaguar.loadgen.start
+
+- name: Start Semaphore UI
+  ansible.builtin.import_playbook: lfdt.chaguar.semaphore_ui.start

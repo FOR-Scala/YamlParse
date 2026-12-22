@@ -1,0 +1,72 @@
+---
+name: release
+description: releases operator
+
+inputs:
+  github_token:
+    required: true
+    description: github token to permorm operations to api
+  image:
+    required: true
+    description: name of the image within registry
+  registry:
+    required: true
+    description: address of the docker registry to push image to
+  pre_release:
+    required: true
+    description: indicates whether it's pre-release or not
+  extra_tags:
+    required: false
+    default: ""
+    description: extra tags to tag image with
+
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-qemu-action@v3
+    - uses: docker/setup-buildx-action@v3
+    - uses: docker/login-action@v3
+      with:
+        username: ${{ github.actor }}
+        password: ${{ inputs.github_token }}
+        registry: ${{ inputs.registry }}
+    - uses: ./.github/actions/bump-git-tag
+      id: tag
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        PRE_RELEASE: ${{ inputs.pre_release }}
+    - run: make docker
+      shell: bash
+      env:
+        TAG: ${{ steps.tag.outputs.tag }}
+        IMAGE: ${{ inputs.registry }}/${{ inputs.image }}
+        CACHE_FROM: ${{ steps.tag.outputs.old_tag }}
+    - if: ${{ inputs.extra_tags != '' }}
+      run: |
+        for tag in ${{ inputs.extra_tags }}; do
+          TAG=$tag make docker
+        done
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.registry }}/${{ inputs.image }}
+        CACHE_FROM: ${{ steps.tag.outputs.old_tag }}
+    - uses: ./.github/actions/bump-git-tag
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        PRE_RELEASE: ${{ inputs.pre_release }}
+        DRY_RUN: false
+    - uses: requarks/changelog-action@v1
+      id: changelog
+      with:
+        token: ${{ inputs.github_token }}
+        fromTag: ${{ steps.tag.outputs.tag }}
+        toTag: ${{ steps.tag.outputs.old_tag }}
+        excludeTypes: ""
+        writeToFile: false
+    - uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ steps.tag.outputs.tag }}
+        name: ${{ steps.tag.outputs.tag }}
+        body: ${{ steps.changelog.outputs.changes }}
+        prerelease: ${{ inputs.pre_release }}
+        token: ${{ inputs.github_token }}

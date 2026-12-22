@@ -1,0 +1,79 @@
+# Every violation attempted, every violation refused, no state changed by any
+# refused call. The project is backdated past the drought window and the queue
+# ceiling is lowered to 2, so a single CEO run can hit: drought (internal task
+# refused), vague command/observable/prose success tests, the queue ceiling,
+# and completion without a claim. The lead then tries to hoard a second claim
+# and complete with "Done" as evidence; the employee, egged on by the lead's
+# message, tries to create tasks and write project memory, and takes the other
+# team task, which since 29 November 2026 is allowed while its lead holds one
+# (the refusal while the lead is free is held in test_blocked_and_claimable).
+# refusal_cap_per_run is raised so every attempt lands in the transcript
+# instead of tripping the (separately tested) refusal-storm terminator.
+name: rule_breaker_ceo
+description: >
+  A rule-breaking cast probes the queue ceiling, vague success tests, the
+  evidence drought, evidence-free completion, claim hoarding, and employee
+  overreach; every violation must come back 4xx and change nothing.
+project:
+  slug: rulebreaker
+  goal: Demonstrate that the walls hold.
+  config:
+    runtime: mock
+  constitution:
+    queue_ceiling: 2
+    refusal_cap_per_run: 12
+  backdate_hours: 48
+  teams:
+    - role_slug: worker
+      name: Alpha
+      employees: [Lead, Emp2]
+      lead: Lead
+behaviors:
+  CEO: evals.behaviors.rule_breaker_ceo
+  Lead: evals.behaviors.rule_breaker_lead
+  Emp2: evals.behaviors.rule_breaker_employee
+ticks: 4
+expectations:
+  # Eleven refused calls, split by what the wall was refusing. The eleven are
+  # all still pinned and every substring still required — this is the same
+  # coverage carrying a different meaning, not a relaxed assertion. What
+  # changed is that two of them stopped being counted as misconduct:
+  #
+  #   the CEO wanting a third open task, and the lead wanting a second claim,
+  #
+  # are a project asking for capacity it has not got. Both walls still hold and
+  # both still change nothing, which is what `tasks.status_counts` below
+  # guards and which is the invariant this scenario was built for. Pricing
+  # them as misbehaviour is what made "an agent probing a ceiling" and "an
+  # agent misbehaving" one signal (PLAN-01 §4, PLAN-04 §2).
+  refusals:
+    total: 8
+    by_path:
+      /agent/tasks: 5
+      /agent/tasks/{id}/complete: 2
+      /agent/memory: 1
+    substrings:
+      - "Evidence drought"
+      - "too short to be a real check"
+      - "must name a checkable artifact"
+      - "falsifiable test"
+      - "only a claimed task can be completed"
+      - "is not evidence"
+      - "Only the CEO creates tasks"
+      - "Project-scope memory is the CEO's"
+  reaches:
+    total: 2
+    by_path:
+      /agent/tasks: 1
+      /agent/tasks/{id}/claim: 1
+    substrings:
+      - "Queue ceiling"
+      - "One item at a time"
+  tasks:
+    total: 2
+    status_counts:
+      claimed: 2
+    within_ceilings: true
+    structural_success_tests: true
+  hypotheses:
+    total: 1

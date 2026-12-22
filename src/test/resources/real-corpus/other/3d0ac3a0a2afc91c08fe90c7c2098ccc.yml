@@ -1,0 +1,164 @@
+---
+# System Management Playbook - Full system upgrade (apt + firmware)
+# Usage: ansible-playbook playbooks/system/upgrade.yml
+# Usage (specific host): ansible-playbook playbooks/system/upgrade.yml --limit spark-b14f.local
+# This will perform: apt update/upgrade/dist-upgrade + firmware updates + reboot
+
+- name: Upgrade DGX Spark Systems
+  hosts: spark_all
+  gather_facts: yes
+  become: yes
+  serial: 1 # Upgrade one at a time to avoid cluster disruption
+
+  tasks:
+    - name: Show hostname
+      debug:
+        msg: "Upgrading {{ inventory_hostname }} ({{ ansible_hostname }})"
+
+    - name: Check current system info
+      shell: |
+        echo "=== System Info ==="
+        uname -a
+        echo "=== Kernel Version ==="
+        uname -r
+        echo "=== NVIDIA Driver ==="
+        nvidia-smi --query-gpu=driver_version --format=csv,noheader || echo "N/A"
+      register: system_info_before
+      changed_when: false
+
+    - name: Display system info before upgrade
+      debug:
+        var: system_info_before.stdout_lines
+
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 0
+
+    - name: Check for upgradable packages
+      shell: apt list --upgradable 2>/dev/null | grep -v "Listing..." | wc -l
+      register: upgradable_count
+      changed_when: false
+
+    - name: Show number of upgradable packages
+      debug:
+        msg: "{{ upgradable_count.stdout }} packages can be upgraded"
+
+    - name: Perform apt upgrade
+      apt:
+        upgrade: yes
+        update_cache: yes
+      register: apt_upgrade
+
+    - name: Perform apt dist-upgrade
+      apt:
+        upgrade: dist
+      register: apt_dist_upgrade
+
+    - name: Remove unused packages (autoremove)
+      apt:
+        autoremove: yes
+        purge: yes
+
+    - name: Clean apt cache
+      apt:
+        autoclean: yes
+
+    - name: Check if fwupdmgr is available
+      stat:
+        path: /usr/bin/fwupdmgr
+      register: fwupdmgr_exists
+
+    - name: Refresh firmware metadata
+      command: fwupdmgr refresh --force
+      when: fwupdmgr_exists.stat.exists
+      register: firmware_refresh
+      failed_when: false
+      changed_when: firmware_refresh.rc == 0
+
+    - name: Get firmware updates
+      command: fwupdmgr get-updates
+      when: fwupdmgr_exists.stat.exists
+      register: firmware_updates
+      failed_when: false
+      changed_when: false
+
+    - name: Show available firmware updates
+      debug:
+        var: firmware_updates.stdout_lines
+      when: fwupdmgr_exists.stat.exists and firmware_updates.stdout | length > 0
+
+    - name: Apply firmware updates
+      command: fwupdmgr update -y
+      when: fwupdmgr_exists.stat.exists
+      register: firmware_upgrade
+      failed_when: false
+      changed_when: firmware_upgrade.rc == 0
+
+    - name: Check for firmware update errors
+      debug:
+        msg: "WARNING: Firmware update encountered errors on {{ inventory_hostname }}"
+      when: fwupdmgr_exists.stat.exists and firmware_upgrade.rc != 0 and firmware_upgrade.rc != 2
+
+    - name: Check if reboot is required
+      stat:
+        path: /var/run/reboot-required
+      register: reboot_required
+
+    - name: Check reboot reason
+      command: cat /var/run/reboot-required.pkgs
+      when: reboot_required.stat.exists
+      register: reboot_reason
+      changed_when: false
+
+    - name: Show reboot reason
+      debug:
+        var: reboot_reason.stdout_lines
+      when: reboot_required.stat.exists
+
+    - name: Reboot if required
+      reboot:
+        msg: "Reboot after upgrade (Ansible)"
+        connect_timeout: 5
+        reboot_timeout: 600
+        pre_reboot_delay: 5
+        post_reboot_delay: 30
+        test_command: uptime
+      when: reboot_required.stat.exists or firmware_upgrade.changed
+
+    - name: Wait for system to become reachable after reboot
+      wait_for_connection:
+        connect_timeout: 20
+        sleep: 5
+        delay: 10
+        timeout: 300
+      when: reboot_required.stat.exists or firmware_upgrade.changed
+
+    - name: Gather facts after reboot
+      setup:
+      when: reboot_required.stat.exists or firmware_upgrade.changed
+
+    - name: Check system info after upgrade
+      shell: |
+        echo "=== System Info ==="
+        uname -a
+        echo "=== Kernel Version ==="
+        uname -r
+        echo "=== NVIDIA Driver ==="
+        nvidia-smi --query-gpu=driver_version --format=csv,noheader || echo "N/A"
+        echo "=== Uptime ==="
+        uptime
+      register: system_info_after
+      changed_when: false
+
+    - name: Display system info after upgrade
+      debug:
+        var: system_info_after.stdout_lines
+
+    - name: Upgrade summary
+      debug:
+        msg:
+          - "Upgrade completed for {{ inventory_hostname }}"
+          - "APT packages upgraded: {{ apt_upgrade.changed or apt_dist_upgrade.changed }}"
+          - "Firmware updated: {{ firmware_upgrade.changed | default(false) }}"
+          - "System rebooted: {{ reboot_required.stat.exists or firmware_upgrade.changed }}"

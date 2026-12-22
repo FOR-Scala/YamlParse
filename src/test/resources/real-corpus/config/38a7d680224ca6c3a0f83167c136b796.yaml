@@ -1,0 +1,55 @@
+# cache-registry.example.yaml — TEMPLATE (public)
+# Copy to config/cache-registry.yaml (git-ignored) and fill in YOUR machine's real paths.
+# See docs/sop-app-hygiene.md §4 for rules.
+#
+# safety levels:
+#   safe-clean    -> registered cleanup allowed after per-run approval (or pre-approved cadence)
+#   ask-first     -> present findings, wait for approval each time
+#   do-not-touch  -> documented as intentionally untouched
+#   unknown       -> never cleaned until investigated and classified
+# method:
+#   delete-contents -> empty the folder, keep the folder itself
+#   via-app         -> use the application's own cleanup/management UI
+#
+# Replace <YourMachineName> with your hostname. Remove examples you don't have.
+
+machines:
+  <YourMachineName>:
+    entries:
+      - app: Windows Temp (user)
+        path: "%LOCALAPPDATA%/Temp"
+        category: Cache & Temporary
+        safety: safe-clean
+        method: delete-contents
+        cadence: monthly
+        notes: standard per-user temp
+
+      - app: Windows Update download cache
+        path: "%WINDIR%/SoftwareDistribution/Download"
+        category: Cache & Temporary
+        safety: ask-first
+        method: delete-contents
+        notes: prefer built-in cleanup / Storage Sense
+
+      - app: Browser cache (Chrome)
+        path: "%LOCALAPPDATA%/Google/Chrome/User Data/Default/Cache"
+        category: Cache & Temporary
+        safety: safe-clean
+        method: via-app          # browser's own "clear browsing data"
+
+      - app: GPU shader cache
+        path: "%LOCALAPPDATA%/NVIDIA/DXCache"
+        category: Cache & Temporary
+        safety: safe-clean
+        method: delete-contents
+        notes: regenerated automatically
+
+      - app: Crash dumps
+        path: "%LOCALAPPDATA%/CrashDumps"
+        category: Cache & Temporary
+        safety: ask-first
+        method: delete-contents
+        notes: review before deleting — useful for diagnosing crashes
+
+      # Add entries for dev caches (npm, pip, NuGet), game launcher libraries,
+      # and any nonstandard roots on your machine. Classify Unknown until audited.

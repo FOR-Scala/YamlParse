@@ -1,0 +1,35 @@
+# Note: NVIDIA GPU support requires the NVIDIA Game Ready or Studio driver to be installed on the host machine. 
+# https://www.nvidia.com/en-us/drivers/
+
+# Tdarr Node - A node instance for the Tdarr tool.
+services:
+  tdarr_node:
+    container_name: tdarr_node.${HOST_NAME}
+    hostname: tdarr_node.${HOST_NAME}.lan
+    image: haveagitgat/tdarr_node:3.06.00
+    gpus: all
+    environment:
+      TZ: ${TZ}
+      PGID: ${PGID}
+      PUID: ${PUID}
+      UMASK_SET: 002
+      nodeName: tdarr_node.${HOST_NAME}
+      serverIP: ${TDARR_SERVERIP}
+      serverPort: ${TDARR_SERVER_PORT}
+      inContainer: true
+      serverURL: http://${TDARR_SERVERIP}:${TDARR_SERVER_PORT}
+    networks:
+      - mediaserver
+    ports:
+      - "${TDARR_NODE_PORT}:8267"
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ${DOCKERDIR}/tdarr/app/configs:/app/configs
+      - ${DOCKERDIR}/tdarr/cache:/cache
+      - ${MEDIASHARE}:/media
+      - ${DOCKERDIR}/logs/tdarr_node:/app/logs
+    restart: always
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      - "com.centurylinklabs.watchtower.enable=false"

@@ -1,0 +1,120 @@
+---
+name: CI
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*.*.*'
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_BASE_NAME: ${{ github.repository_owner }}/dse
+  PACKAGE_VERSION: 0.0.2
+
+jobs:
+  build:
+    runs-on: [ubuntu-latest]
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build package metadata
+        id: package_meta
+        uses: docker/metadata-action@v6
+        with:
+          images: dse/schemas
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+
+      - name: Get package version
+        if: startsWith(github.ref, 'refs/tags/')
+        id: package
+        run: |
+          echo "PACKAGE_VERSION=${{ fromJSON(steps.package_meta.outputs.json).labels['org.opencontainers.image.version'] }}" >> $GITHUB_ENV
+
+      - name: Flatc build targets
+        uses: addnab/docker-run-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          image: ${{ env.REGISTRY }}/${{ env.IMAGE_BASE_NAME }}-flatc-builder:latest
+          username: ${{ github.actor }}
+          password:  ${{ secrets.GITHUB_TOKEN }}
+          options: |
+            --volume ${{ github.workspace }}:/work
+            --env PACKAGE_VERSION=${{ env.PACKAGE_VERSION }}
+          run: |
+            cd work; make fbs
+
+      - name: Python build targets
+        uses: addnab/docker-run-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          image: ${{ env.REGISTRY }}/${{ env.IMAGE_BASE_NAME }}-python-builder:latest
+          username: ${{ github.actor }}
+          password:  ${{ secrets.GITHUB_TOKEN }}
+          options: |
+            --volume ${{ github.workspace }}:/work
+            --env PACKAGE_VERSION=${{ env.PACKAGE_VERSION }}
+          run: |
+            cd work
+            make python
+            make msgpack
+
+      - name: Package
+        uses: addnab/docker-run-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          image: ${{ env.REGISTRY }}/${{ env.IMAGE_BASE_NAME }}-python-builder:latest
+          username: ${{ github.actor }}
+          password:  ${{ secrets.GITHUB_TOKEN }}
+          options: |
+            --volume ${{ github.workspace }}:/work
+            --env PACKAGE_VERSION=${{ env.PACKAGE_VERSION }}
+          run: |
+            cd work
+            make dist_package
+            ls -1sh ./dist/*.*
+            ls -1sh ./dist/python/dist/*.*
+
+      - name: Create Release from Tag
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ github.ref_name }}
+        run: |
+          gh release create "$tag" \
+            --notes-from-tag
+
+      - name: Upload Release Asset
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ github.ref_name }}
+        run: |
+          gh release upload "$tag" \
+            dist/dse-schemas.tar.gz \
+            dist/python/dist/dse_schemas-${{ env.PACKAGE_VERSION }}-py3-none-any.whl \
+            --clobber
+
+      - name: Add Go Module Tags
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ github.ref_name }}
+        run: |
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor }}@users.noreply.github.com"
+          git tag -a -f -m "${{ env.tag }}" code/go/dse/${{ env.tag }}
+          git push origin tag code/go/dse/${{ env.tag }}
+          git tag -a -f -m "${{ env.tag }}" code/go/ab/${{ env.tag }}
+          git push origin tag code/go/ab/${{ env.tag }}

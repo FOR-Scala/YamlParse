@@ -1,0 +1,138 @@
+# This workflow is to run all tests that don't require containers to be built
+
+name: Test BCIERS code
+
+on:
+  workflow_call:
+    inputs:
+      backend_has_changes:
+        description: "Whether any files in bc_obps directory have changed"
+        required: false
+        type: boolean
+        default: true
+      frontend_has_changes:
+        description: "Whether any files in bciers directory have changed"
+        required: false
+        type: boolean
+        default: true
+
+env:
+  PGUSER: postgres
+  DJANGO_SECRET_KEY: ${{ secrets.DJANGO_SECRET_KEY }}
+  KEYCLOAK_CLIENT_ID: ${{ secrets.KEYCLOAK_CLIENT_ID }}
+  KEYCLOAK_CLIENT_SECRET: ${{ secrets.KEYCLOAK_CLIENT_SECRET }}
+  NEXTAUTH_SECRET: ${{ secrets.NEXTAUTH_SECRET }}
+
+jobs:
+  nx-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: inputs.frontend_has_changes
+    defaults:
+      run:
+        working-directory: ./bciers
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            bciers/
+            .github/
+            .tool-versions
+            bc_obps/.tool-versions
+      - name: dev env setup
+        uses: ./.github/actions/dev-env-setup-frontend
+      - name: Run Nx Affected Tests with Remote Caching
+        id: nx-tests
+        run: |
+          yarn nx affected --base=origin/develop --target=test --parallel
+        shell: bash
+
+  yarn-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            bciers/
+            .github/
+            .tool-versions
+            bc_obps/.tool-versions
+      - name: dev env setup
+        uses: ./.github/actions/dev-env-setup-frontend
+      - run: yarn npm audit
+        working-directory: ./bciers
+
+  prek:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: dev env setup frontend
+        uses: ./.github/actions/dev-env-setup-frontend
+      - name: dev env setup backend
+        uses: ./.github/actions/dev-env-setup-backend
+      - name: create commitlint COMMIT_EDITMSG if not exists
+        run: |
+          if test -f ".git/COMMIT_EDITMSG"; then
+              echo "COMMIT_EDITMSG EXISTS, skipping"
+          else
+              touch .git/COMMIT_EDITMSG
+          fi
+      - uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
+
+  check-migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: inputs.backend_has_changes
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            bc_obps/
+            .github/
+            .tool-versions
+      - name: dev env setup
+        uses: ./.github/actions/dev-env-setup-backend
+      - run: poetry run python manage.py makemigrations --check --dry-run
+        working-directory: ./bc_obps
+
+  check-immutable-migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: inputs.backend_has_changes
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            bc_obps/
+            .bin/
+            .github/
+            .tool-versions
+      - name: dev env setup
+        uses: ./.github/actions/dev-env-setup-backend
+      - name: Run check
+        run: ./.bin/check-immutable-migration-files.sh
+
+  check-env-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: inputs.backend_has_changes
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            bc_obps/
+            .github/
+            .tool-versions
+      - name: dev env setup
+        uses: ./.github/actions/dev-env-setup-backend
+      - name: Run Migrations
+        run: make migrate
+        working-directory: ./bc_obps
+      - name: Load fixtures
+        run: make loadfixtures
+        working-directory: ./bc_obps

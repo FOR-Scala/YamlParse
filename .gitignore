@@ -1,0 +1,11 @@
+project/project/
+project/target/
+target/
+.bloop/
+.bsp/
+.metals/
+.scala-build/
+.vscode/
+*.code-workspace
+yaml-test-suite/
+publish.fish

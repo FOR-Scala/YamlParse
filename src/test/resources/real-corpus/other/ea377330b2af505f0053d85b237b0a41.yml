@@ -1,0 +1,62 @@
+name: Set up Bun + Playwright browsers
+description: >
+  The one Bun + Playwright preamble every DEV acceptance job uses: pin Bun,
+  install dependencies BEFORE any secret is loaded (uniform posture — no
+  postinstall script ever sees a loaded secret), resolve the Playwright
+  version, restore the browser cache keyed on real inputs only, and install
+  Chromium (with system deps only on a cache miss). Extracted from three
+  near-identical copies in deploy-dev.yml; drift between them is what this
+  action exists to prevent.
+
+inputs:
+  working-directory:
+    description: Bun project directory (owns the Playwright dependency)
+    required: true
+  cache-prefix:
+    description: Cache key namespace (e.g. playwright-app, playwright-agentsfleet)
+    required: true
+  lock-file:
+    description: Lockfile path (from repo root) whose hash keys the cache
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        # package.json's packageManager is the one Bun pin.
+        bun-version-file: package.json
+
+    - name: Install dependencies (BEFORE any secret load)
+      shell: bash
+      run: bun install --frozen-lockfile
+      working-directory: ${{ inputs.working-directory }}
+
+    - name: Resolve Playwright version
+      id: playwright-version
+      shell: bash
+      run: |
+        PLAYWRIGHT_VERSION="$(bunx --bun --no-install playwright --version | awk '{print $2}')"
+        test -n "$PLAYWRIGHT_VERSION"
+        echo "version=$PLAYWRIGHT_VERSION" >> "$GITHUB_OUTPUT"
+      working-directory: ${{ inputs.working-directory }}
+
+    - name: Restore Playwright browser cache
+      id: playwright-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        # Real inputs only: the project's lockfile plus the Playwright version
+        # whose browser build the cache stores. Exact match or a fresh install
+        # — no fallback prefixes, never a silently stale partial restore.
+        key: ${{ runner.os }}-${{ inputs.cache-prefix }}-${{ steps.playwright-version.outputs.version }}-${{ hashFiles(inputs.lock-file) }}
+
+    - name: Install Playwright browsers
+      shell: bash
+      run: |
+        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+          bunx --bun --no-install playwright install chromium
+        else
+          bunx --bun --no-install playwright install --with-deps chromium
+        fi
+      working-directory: ${{ inputs.working-directory }}

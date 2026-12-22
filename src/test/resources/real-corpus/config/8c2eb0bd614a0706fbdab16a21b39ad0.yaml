@@ -1,0 +1,85 @@
+paths:
+  dataset_config_path: config/datasets/transmission_error_dataset.yaml
+  output_root: output/training_runs/periodic_temporal_convolution
+experiment:
+  run_name: te_periodic_temporal_convolution_global__simplified_setpoints
+  model_family: periodic_temporal_convolution_global
+  model_type: periodic_temporal_convolution
+metadata:
+  campaign_name: dataset_input_mode_retraining__periodic_temporal_convolution__simplified_setpoints
+  planning_report_path: doc/reports/campaign_plans/cross_wave/input_modes/2026-07-07-01-46-06_dataset_input_mode_retraining_campaign_plan_report.md
+  phase_name: dataset_input_mode_retraining
+  campaign_config_id: periodic_temporal_convolution_global
+  notes: Wave 2.2 harmonic-temporal hybrid campaign | family=periodic_temporal_convolution
+    | direction=global. Candidate must return through official TE curve verification.
+  random_seed: 42
+  base_model_family: periodic_temporal_convolution
+  training_variant: global
+  direction_scope_label: bidirectional
+  use_forward_direction: true
+  use_backward_direction: true
+  hydra_transition_policy: wave2b_harmonic_temporal_hybrid_preparation
+  technical_document_path: doc/technical/2026-07/2026-07-07/2026-07-07-01-46-06_dataset_input_mode_retraining_campaigns.md
+  queue_index: 1
+  source_config_path: config/training/queue/polished_dataset_full_wave_retraining/completed/2026-06-29-15-54-17_028_028_periodic_temporal_convolution_global.yaml
+  dataset_schema: simplified_curve_v1
+  output_artifact_kind: training_run
+  output_run_name: te_periodic_temporal_convolution_global__simplified_setpoints
+  dataset_name: simplified_dataset
+  input_mode: setpoints
+  source_dataset_root: data/simplified_dataset
+  expected_model_archive_root: models/simplified_dataset/setpoints
+  run_instance_id: 2026-07-08-19-09-50__te_periodic_temporal_convolution_global__simplified_setpoints
+dataset:
+  curve_batch_size: 16
+  point_stride: 1
+  maximum_points_per_curve: null
+  collate_mode: sequence
+  sequence_length: 33
+  sequence_stride: 4
+  sequence_target_position: center
+  maximum_sequences_per_curve: 192
+  num_workers: 8
+  pin_memory: true
+  name: simplified_dataset
+  input_mode: setpoints
+model:
+  input_size: auto
+  output_size: 1
+  harmonic_order: 240
+  harmonic_index_list:
+  - 0
+  - 1
+  - 3
+  - 39
+  - 40
+  - 78
+  - 81
+  - 156
+  - 162
+  - 240
+  include_raw_angle_feature: true
+  channel_size:
+  - 128
+  - 128
+  - 96
+  kernel_size: 5
+  activation_name: GELU
+  dropout_probability: 0.1
+  readout_position: center
+training:
+  learning_rate: 0.0005
+  weight_decay: 0.0001
+  min_epochs: 20
+  max_epochs: 260
+  patience: 40
+  min_delta: 1.0e-05
+  log_every_n_steps: 1
+  fast_dev_run: false
+  deterministic: false
+runtime:
+  accelerator: auto
+  devices: auto
+  precision: '32'
+  benchmark: true
+  use_non_blocking_transfer: true

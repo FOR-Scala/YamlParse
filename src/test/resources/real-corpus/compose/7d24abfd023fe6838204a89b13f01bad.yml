@@ -1,0 +1,89 @@
+services:
+  # Gluetun - VPN Client for Docker Containers
+  gluetun-slskd:
+    container_name: gluetun-slskd
+    image: qmcgaw/gluetun:latest
+    networks:
+      - t3_proxy
+    security_opt:
+      - no-new-privileges:true
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun
+    restart: unless-stopped
+    stop_grace_period: 1m
+    # ports:
+      # - "5030:5030" # Deemix
+      # - "5030:5030" # slskd
+      # - "8484:8484" # Tidarr
+      # - "8998:17442" # YoutubeDL-Material
+      # - 8888:8888/tcp # HTTP proxy
+      # - 8388:8388/tcp # Shadowsocks
+      # - 8388:8388/udp # Shadowsocks
+    volumes:
+      - $DOCKERDIR/appdata/gluetun-slskd:/gluetun
+    environment:
+      TZ: $TZ
+      UPDATER_PERIOD: 24h
+      # Wireguard
+      VPN_SERVICE_PROVIDER: protonvpn
+      VPN_TYPE: wireguard
+      WIREGUARD_PRIVATE_KEY: $SLSKD_WIREGUARD_PRIVATE_KEY
+      SERVER_CITIES: $SLSKD_WIREGUARD_SERVER_CITIES
+      # SERVER_COUNTRIES: $SLSKD_WIREGUARD_SERVER_COUNTRIES
+      VPN_PORT_FORWARDING: on
+      VPN_PORT_FORWARDING_STATUS_FILE: /gluetun/forwarded_port
+      PORT_FORWARD_ONLY: on
+      HEALTH_TARGET_ADDRESSES: 1.1.1.1:443,8.8.8.8:443
+      WIREGUARD_PERSISTENT_KEEPALIVE_INTERVAL: 25s
+    healthcheck:
+      test: ["CMD-SHELL", "/gluetun-entrypoint healthcheck && [ -s /gluetun/forwarded_port ]"]
+      interval: 1m
+      timeout: 10s
+      retries: 5
+      start_period: 15m
+    labels:
+      - "traefik.enable=true"
+      ## Deemix labels
+        # HTTP Routers
+      - "traefik.http.routers.deemix-rtr.entrypoints=websecure"
+      - "traefik.http.routers.deemix-rtr.rule=Host(`deemix.$DOMAINNAME`)"
+        # Middlewares
+      - "traefik.http.routers.deemix-rtr.middlewares=chain-authelia@file"
+        # HTTP Services
+      - "traefik.http.routers.deemix-rtr.service=deemix-svc"
+      - "traefik.http.services.deemix-svc.loadbalancer.server.port=6595"
+      ## slskd labels
+        # HTTP Routers
+      - "traefik.http.routers.slskd-rtr.entrypoints=websecure"
+      - "traefik.http.routers.slskd-rtr.rule=Host(`slskd.$DOMAINNAME`)"
+        # Middlewares
+      - "traefik.http.routers.slskd-rtr.middlewares=chain-authelia@file"
+        # HTTP Services
+      - "traefik.http.routers.slskd-rtr.service=slskd-svc"
+      - "traefik.http.services.slskd-svc.loadbalancer.server.port=5030"
+      ## Tidarr labels
+        # HTTP Routers
+      - "traefik.http.routers.tidarr-rtr.entrypoints=websecure"
+      - "traefik.http.routers.tidarr-rtr.rule=Host(`tidarr.$DOMAINNAME`)"
+        # Middlewares
+      - "traefik.http.routers.tidarr-rtr.middlewares=chain-authelia@file"
+        # HTTP Services
+      - "traefik.http.routers.tidarr-rtr.service=tidarr-svc"
+      - "traefik.http.services.tidarr-svc.loadbalancer.server.port=8484"
+      ## YoutubeDL-Material labels
+        # HTTP Routers
+      - "traefik.http.routers.ytdl-material-rtr.entrypoints=websecure"
+      - "traefik.http.routers.ytdl-material-rtr.rule=Host(`ytdl-material.$DOMAINNAME`)"
+        # Middlewares
+      - "traefik.http.routers.ytdl-material-rtr.middlewares=chain-authelia-nosniffdisabled@file"
+        # HTTP Services
+      - "traefik.http.routers.ytdl-material-rtr.service=ytdl-material-svc"
+      - "traefik.http.services.ytdl-material-svc.loadbalancer.server.port=17442"
+      # Enable WUD Monitoring
+      - "wud.watch=true"
+      - "wud.tag.include=^latest$$"
+      - "wud.trigger.exclude=docker.autoupdate"
+      # Enable DeUnhealth
+      - "deunhealth.restart.on.unhealthy=true"

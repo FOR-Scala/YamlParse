@@ -1,0 +1,73 @@
+# ============================================================
+# SAS — Single Agent System, ReAct + Long-Term Memory
+# Cross-task memory: agent accumulates experience across tasks
+# and retrieves relevant memories before each new task.
+# ============================================================
+
+experiment_id: sas_react_alfworld_test_fewshot
+output_dir: outputs/4omini/alfworld/
+seed: 42
+verbose: true
+
+llm:
+  model: gpt-4o-mini
+  api_key: null
+  base_url: https://api.openai.com/v1 
+  default_temperature: 0.0
+  default_max_tokens: 512
+  max_retries: 5
+
+strategy:
+  name: react
+  temperature: 0.0
+  max_tokens: 512
+
+topology:
+  name: sas
+  roles:
+    - name: solver
+      system_prompt: |
+        You are a robot agent solving household tasks in a text-based environment.
+        Think step-by-step before each action. Use past experience from memory when available.
+
+        CRITICAL ACTION RULES:
+        - To COOL an object: use "cool <obj> with <recep>" (e.g. cool lettuce 1 with fridge 1). Do NOT use "move".
+        - To HEAT an object: use "heat <obj> with <recep>" (e.g. heat egg 1 with microwave 1). Do NOT use "move".
+        - To CLEAN an object: use "clean <obj> with <recep>" (e.g. clean plate 1 with sinkbasin 1). Do NOT use "move".
+        - "move <obj> to <recep>" only places an object at a location — it does NOT change its temperature or cleanliness.
+        - After cooling/heating/cleaning, you still need to "move" the object to the final destination.
+        - If you think a task is complete, verify by checking inventory and task description before stopping.
+
+# Long-term memory: persists experience across tasks (SQLite-backed).
+# mode: "private" — this agent's own memory namespace (correct for SAS).
+# Workflow per task:
+#   1. RETRIEVE: search LTM for similar past tasks, inject as context into each step.
+#   2. SOLVE: agent runs ReAct episode with ltm_context prepended.
+#   3. WRITE: after episode, compress trajectory into a memory entry and upsert to LTM.
+# long_term_memory:
+#   enabled: true
+#   mode: private                    # SAS only has 1 agent; private = its own namespace
+#   db_path: outputs/ltm/sas_react_ltm_private_2/ltm.sqlite3
+#   top_k: 5                         # retrieve top-5 most relevant past episodes
+#   retrieve_token_budget: 600       # cap retrieved memories at ~600 tokens
+#   retrieve_summarize: true         # summarize retrieved memories with LLM if over budget
+#   retrieve_summarize_max_tokens: 200
+#   write_max_tokens: 300            # compress trajectory into ≤300-token memory entry
+#   min_steps_to_write: 3            # skip trivially short episodes (< 3 steps)
+
+
+task:
+  name: alfworld
+  json_path: data/alfworld/alfworld_tasks_suffix.json
+  env_config_path: configs/4omini/alfworld/env_config.yaml
+  data_root: ${MAS_SAS_DATA_DIR}/alfworld/
+  path_prefix_old: "data/alfworld/"
+  path_prefix_new: "${MAS_SAS_DATA_DIR}/alfworld/"
+  max_steps: 50
+  max_tasks: null           # null = run all 134 tasks
+  task_types: null         # null = all 6 types
+  few_shots_num: 2        # default 2 when use_few_shots is true
+  use_few_shots: true      # alfworld: prepend typed few-shot demos to prompt
+  task_prompt: null        # loaded from alfworld_config.yaml at runtime
+  task_text_key: goal      # key in task_config holding the goal description
+  task_goal_marker: "task is to:"   # extract goal substring after this prefix

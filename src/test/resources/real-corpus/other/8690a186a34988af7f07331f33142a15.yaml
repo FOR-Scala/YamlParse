@@ -1,0 +1,43 @@
+include:
+  - local: .gitlab/ci/utils.yaml
+
+# Build the VitePress site on any documentation change.
+# Acts as a CI validation gate on feature branches and produces the
+# artifact the `pages` job consumes on the default branch.
+👷 documentation:
+  stage: 👷‍ build
+  needs: []
+  # Re-run on content changes AND on changes to this CI definition, so a
+  # build/config fix is validated even when no page changed.
+  rules:
+    - changes:
+        - documentation/**/*
+        - .gitlab/ci/documentation.yaml
+  # Full (Debian) node image rather than -alpine/-slim: it ships with git,
+  # which VitePress' `lastUpdated` shells out to during the build.
+  image: node:24
+  script:
+    - cd documentation
+    - npm ci
+    - npm run docs:build
+  artifacts:
+    paths:
+      - documentation/.vitepress/dist/
+
+# Publish to GitLab Pages on the default branch only.
+# Serves the site at https://podcast-server.davinkevin.fr/
+pages:
+  stage: 🚀 deploy
+  interruptible: false
+  needs: [ "👷 documentation" ]
+  image: alpine:latest
+  rules:
+    - if: '$CI_COMMIT_REF_NAME == $CI_DEFAULT_BRANCH'
+      changes:
+        - documentation/**/*
+        - .gitlab/ci/documentation.yaml
+  script:
+    - mv documentation/.vitepress/dist public
+  artifacts:
+    paths:
+      - public/

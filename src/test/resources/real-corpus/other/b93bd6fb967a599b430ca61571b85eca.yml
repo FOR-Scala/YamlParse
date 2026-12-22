@@ -1,0 +1,76 @@
+name: Restore precompiled classes
+description: Restore precompiled classes
+
+inputs:
+  reset_classes_if_requested:
+    default: "false"
+    description: Reset classes if request, boolean as string
+
+outputs:
+  needs_network_restore:
+    description: Check if restore was performed
+    value: ${{ steps.prepare_logic.outputs.needs_network_restore }}
+  cache-hit:
+    description: Cache hit status
+    value: ${{ steps.restore_classes.outputs.cache-hit }}
+  cache-primary-key:
+    description: Primary cache key used
+    value: ${{ steps.restore_classes.outputs.cache-primary-key }}
+  cache-matched-key:
+    description: Key of the cache that was restored
+    value: ${{ steps.restore_classes.outputs.cache-matched-key }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve ref
+      id: resolve_ref
+      uses: ./.github/actions/utils/resolve_ref
+
+    - name: Reset compile cache if necessary
+      id: prepare_logic
+      shell: bash
+      run: ./scripts/ci/reset_compile_cache.sh
+      env:
+        RESET_IF_REQUESTED: ${{ inputs.reset_classes_if_requested }}
+        BRANCH_NAME: ${{ steps.resolve_ref.outputs.resolved_ref }}
+
+    - name: Compute Compile Hash
+      id: compute_build_hash
+      if: steps.prepare_logic.outputs.needs_network_restore == 'true'
+      uses: ./.github/actions/cache/compute_build_hash
+
+    - name: Compute base branch SHA
+      id: compute_base_sha
+      shell: bash
+      run: |
+        # ls-remote rather than rev-parse: a shallow checkout has no origin/<base> ref.
+        base_sha=$(git ls-remote origin "refs/heads/${BASE_BRANCH}" | cut -f1)
+        if [[ -z "$base_sha" ]]; then
+          echo "Could not resolve the head of ${BASE_BRANCH} on origin" >&2
+          exit 1
+        fi
+        echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+      env:
+        BASE_BRANCH: ${{ steps.resolve_ref.outputs.base_branch }}
+
+    - name: Set up zstd
+      uses: ./.github/actions/cache/setup_zstd
+
+    - name: Restore Incremental Compile Cache
+      if: steps.prepare_logic.outputs.needs_network_restore == 'true'
+      id: restore_classes
+      uses: actions/cache/restore@v5
+      with:
+        path: |
+          **/target
+        key: |-
+          compile-os=${{ runner.os }}-branch=${{ steps.resolve_ref.outputs.ref_group_key }}-hash=${{ steps.compute_build_hash.outputs.hash }}-sha=${{ github.sha }}
+        # One cache key per line, cannot wrap.
+        # yamllint disable rule:line-length
+        restore-keys: |-
+          compile-os=${{ runner.os }}-branch=${{ steps.resolve_ref.outputs.ref_group_key }}-hash=${{ steps.compute_build_hash.outputs.hash }}-sha=
+          compile-os=${{ runner.os }}-branch=branch-${{ steps.resolve_ref.outputs.base_branch }}-hash=${{ steps.compute_build_hash.outputs.hash }}-sha=${{ steps.compute_base_sha.outputs.base_sha }}
+          compile-os=${{ runner.os }}-branch=branch-${{ steps.resolve_ref.outputs.base_branch }}-hash=${{ steps.compute_build_hash.outputs.hash }}-sha=
+        # yamllint enable rule:line-length
+        # Restore keys are prefix matching on the cache keys, which we use to fallback on previous caches when not specifying an exact sha

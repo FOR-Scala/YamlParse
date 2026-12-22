@@ -1,0 +1,66 @@
+
+name: shiftleft
+display_name: "ShiftLeft — Autonomous Bug Fixer"
+description: |
+  Labels a GitLab issue with `shiftleft` → ShiftLeft reads GitLab Orbit's
+  codebase knowledge graph, triages bugs by severity, writes a complete fix,
+  validates syntax, and opens a Merge Request. Under 60 seconds, end to end.
+ 
+version: "2.0.0"
+author: "Amaresh Hebbar"
+license: MIT
+homepage: "https://gitlab.com/amareshhebbar/shiftleft"
+ 
+skill:
+  entrypoint: skill.py
+  function: run
+  inputs:
+    - name: project_id
+      type: string
+      required: true
+      description: >
+        GitLab project path or ID.
+        Example: "amareshhebbar/my-repo" or "12345678"
+    - name: issue_iid
+      type: integer
+      required: false
+      description: >
+        Specific issue IID to fix.
+        If omitted, ShiftLeft picks the highest-severity open issue automatically.
+  outputs:
+    - name: mr_url
+      type: string
+      description: "URL of the opened Merge Request"
+    - name: severity
+      type: string
+      description: "Severity of the bug fixed: HIGH, MEDIUM, or LOW"
+    - name: target_file
+      type: string
+      description: "File that was patched"
+    - name: time_taken
+      type: number
+      description: "Seconds from pipeline start to MR open"
+    - name: orbit_used
+      type: boolean
+      description: "Whether GitLab Orbit was the primary knowledge source"
+    - name: cost_usd
+      type: number
+      description: "Estimated LLM cost for this run in USD"
+ 
+orbit:
+  required: false
+  preferred: true
+  permissions:
+    - read_graph
+    - read_symbols
+    - read_relationships
+ 
+triggers:
+  - type: issue_label
+    label: shiftleft
+    action: run
+ 
+resources:
+  timeout_seconds: 120
+  max_retries: 3
+ 

@@ -1,0 +1,32 @@
+epochs_setup:
+  1: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  2: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  3: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  4: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  5: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  6: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  7: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  8: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  9: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  10: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  11: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  12: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  13: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  14: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  15: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  16: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  17: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  18: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  19: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  20: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  21: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  22: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  23: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  24: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  25: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  26: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  27: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+  28: datasets/train/data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh.json
+name: data_pool_120k_frac_id=0e-0_filter=dreamsim_size=40000_weigh_epochs=28
+num_epochs: 28
+samples_seen: 2409344

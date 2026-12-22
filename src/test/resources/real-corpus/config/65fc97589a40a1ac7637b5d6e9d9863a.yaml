@@ -1,0 +1,38 @@
+# Example gig catalog. Copy to gigs.yaml (ignored by git) and put your real titles and prices.
+# `cheapest_usd` is the Basic package price used by the low-budget flag.
+low_budget_share: 0.5
+services:
+  ai_chatbot:
+    title: "I will build an AI chatbot that answers questions from your own data"
+    cheapest_usd: 100
+    packages: {basic: 100, standard: 350, premium: 900}
+  automation:
+    title: "I will automate your repetitive work with a Python script or data pipeline"
+    cheapest_usd: 50
+  rest_api:
+    title: "I will build a REST API backend in Django or FastAPI with tests"
+    cheapest_usd: 150
+  admin_dashboard:
+    title: "I will build an internal admin dashboard to replace your spreadsheets"
+    cheapest_usd: 200
+  anomaly_detection:
+    title: "I will detect anomalies in your time series data with Python"
+    cheapest_usd: 120
+  react_dashboard:
+    title: "I will build a React or Next.js dashboard for your data"
+    cheapest_usd: 150
+  fix_debug:
+    title: "I will fix, debug or finish your Python, Django or React project"
+    cheapest_usd: 40
+  paper_implementation:
+    title: "I will implement an algorithm or reproduce a paper's results in Python"
+    cheapest_usd: 150
+  tests_docs:
+    title: "I will write a pytest test suite and documentation for your Python project"
+    cheapest_usd: 80
+  iot_platform:
+    title: "I will build the web platform and API for your IoT or hardware product"
+    cheapest_usd: 300
+  out_of_scope:
+    title: null
+    cheapest_usd: 0

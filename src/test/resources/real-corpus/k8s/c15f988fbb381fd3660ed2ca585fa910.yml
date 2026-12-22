@@ -1,0 +1,92 @@
+services:
+  redis:
+    image: redis:7.2-alpine
+    container_name: ${COMPOSE_PROJECT_NAME:-testhub}-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    environment:
+      TZ: Asia/Shanghai
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - testhub
+
+  executor:
+    build:
+      context: ../python-executor
+      dockerfile: Dockerfile
+    image: ${COMPOSE_PROJECT_NAME:-testhub}-executor:${APP_VERSION:-latest}
+    container_name: ${COMPOSE_PROJECT_NAME:-testhub}-executor
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3).read()\""]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - testhub
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    image: ${COMPOSE_PROJECT_NAME:-testhub}-backend:${APP_VERSION:-latest}
+    container_name: ${COMPOSE_PROJECT_NAME:-testhub}-backend
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_URL: ${MYSQL_URL}
+      MYSQL_USERNAME: ${MYSQL_USERNAME}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_TIMEOUT: ${REDIS_TIMEOUT:-3s}
+      TESTHUB_EXECUTOR_URL: http://executor:8001/execute
+      JAVA_OPTS: ${JAVA_OPTS:--Xms256m -Xmx512m}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/projects >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+    networks:
+      - testhub
+    depends_on:
+      redis:
+        condition: service_healthy
+      executor:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: ${COMPOSE_PROJECT_NAME:-testhub}-frontend:${APP_VERSION:-latest}
+    container_name: ${COMPOSE_PROJECT_NAME:-testhub}-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-17623}:80"
+    networks:
+      - testhub
+
+networks:
+  testhub:
+    name: ${COMPOSE_PROJECT_NAME:-testhub}-network
+
+volumes:
+  redis-data:
+    name: ${COMPOSE_PROJECT_NAME:-testhub}-redis-data

@@ -1,0 +1,110 @@
+name: setup
+description: >
+  What every job needs after checking out this repository into rbw-desktop:
+  the system libraries GPUI builds against on Linux, the pinned Rust, if
+  asked the rbw-ng of packaging/rbw-ng.env in rbw-ng (with RBW_NG and
+  RBW_NG_TARGET_DIR set for the scripts), and a cache of the builds.
+
+inputs:
+  apt:
+    description: More Ubuntu packages to install
+    default: ""
+  rust-components:
+    description: Rust components, comma-separated
+    default: ""
+  rust-targets:
+    description: Rust targets, comma-separated
+    default: ""
+  rbw-ng:
+    description: Check out the rbw-ng of packaging/rbw-ng.env into rbw-ng
+    default: "false"
+  rbw-ng-ref:
+    description: Another rbw-ng branch, tag or commit to check out, such as main for the canary
+    default: ""
+  cache:
+    description: Restore the build cache; "false" builds from nothing, as releases do
+    default: "true"
+  cache-save:
+    description: Save the build cache at the end of the job; only pushes to main do
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: System libraries
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        APT: ${{ inputs.apt }}
+      run: |
+        sudo apt-get update -q
+        # shellcheck disable=SC2086 # a list of packages
+        sudo apt-get install -y -q --no-install-recommends \
+          libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+          libfontconfig-dev libfreetype-dev libvulkan-dev libssl-dev libzstd-dev $APT
+    - name: Xcode 26
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        # Select the newest pre-installed Xcode 26 so macos-15 builds link
+        # against the macOS 26 SDK without waiting in the congested macos-26 pool.
+        if ! xcodebuild -version | head -1 | grep -q '^Xcode 26\.'; then
+          xcode=$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -1)
+          if [[ -z $xcode ]]; then
+            echo "::error::No Xcode 26 found on this runner"
+            ls -d /Applications/Xcode*.app >&2 || true
+            exit 1
+          fi
+          sudo xcode-select -s "$xcode"
+        fi
+        xcodebuild -version
+    - name: Rust
+      shell: bash
+      env:
+        COMPONENTS: ${{ inputs.rust-components }}
+        TARGETS: ${{ inputs.rust-targets }}
+        # the toolchain the app is built and checked with
+        TOOLCHAIN: 1.100.0
+      run: |
+        args=(--profile minimal)
+        [[ -n $COMPONENTS ]] && args+=(--component "$COMPONENTS")
+        [[ -n $TARGETS ]] && args+=(--target "$TARGETS")
+        rustup toolchain install "$TOOLCHAIN" "${args[@]}"
+        rustup default "$TOOLCHAIN"
+        rustc --version
+    # rbw-ng comes before the cache, whose key hashes its Cargo.lock and
+    # which then keeps its build too.
+    - name: rbw-ng revision
+      id: rbw-ng
+      shell: bash
+      env:
+        WANTS_RBW_NG: ${{ inputs.rbw-ng }}
+        REF: ${{ inputs.rbw-ng-ref }}
+      run: |
+        if [[ $WANTS_RBW_NG == true ]]; then
+          if [[ -z $REF ]]; then
+            REF=$(sed -n 's/^RBW_NG_REV=//p' rbw-desktop/packaging/rbw-ng.env)
+          fi
+          [[ -n $REF ]] || { echo "::error::no RBW_NG_REV in packaging/rbw-ng.env"; exit 1; }
+          echo "ref=$REF" >>"$GITHUB_OUTPUT"
+          {
+            echo "RBW_NG=$GITHUB_WORKSPACE/rbw-ng"
+            # out of rbw-desktop/target, whose cache keeps only the app's crates
+            echo "RBW_NG_TARGET_DIR=$GITHUB_WORKSPACE/rbw-ng/target"
+          } >>"$GITHUB_ENV"
+          printf 'workspaces<<EOF\nrbw-desktop\nrbw-ng\nEOF\n' >>"$GITHUB_OUTPUT"
+        else
+          echo "workspaces=rbw-desktop" >>"$GITHUB_OUTPUT"
+        fi
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      if: inputs.rbw-ng == 'true'
+      with:
+        repository: TimotheFCN/rbw-ng
+        ref: ${{ steps.rbw-ng.outputs.ref }}
+        path: rbw-ng
+        persist-credentials: false
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: inputs.cache == 'true'
+      with:
+        workspaces: ${{ steps.rbw-ng.outputs.workspaces }}
+        save-if: ${{ inputs.cache-save }}

@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hyperboard-api
+  labels:
+    app.kubernetes.io/name: hyperboard-api
+    app.kubernetes.io/part-of: hyperboard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hyperboard-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hyperboard-api
+        app.kubernetes.io/part-of: hyperboard
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: hyperboard-api
+          image: hyperboard-api
+          args:
+            - --postgresql-host=postgresql
+            - --postgresql-user=postgres
+            - --postgresql-database=postgres
+            - --postgresql-ssl-mode=disable
+            - --postgresql-password=postgres
+            - --admin-password=hyperboard
+            - --storage-endpoint=http://rustfs:9000
+            - --storage-bucket=hyperboard
+            - --storage-access-key=rustfsadmin
+            - --storage-secret-key=rustfsadmin
+            - --storage-region=us-east-1
+            - --storage-use-path-style=true
+            - --log-level=debug
+          ports:
+            - name: api
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: api
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: api
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hyperboard-api
+  labels:
+    app.kubernetes.io/name: hyperboard-api
+    app.kubernetes.io/part-of: hyperboard
+spec:
+  selector:
+    app.kubernetes.io/name: hyperboard-api
+  ports:
+    - port: 80
+      targetPort: api
+  type: ClusterIP

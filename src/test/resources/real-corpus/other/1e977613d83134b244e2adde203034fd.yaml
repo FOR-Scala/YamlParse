@@ -1,0 +1,100 @@
+name: Build Traction Acapy Image
+description: Build Traction Acapy Image
+inputs:
+  ref:
+    description: "The branch, tag or SHA to checkout"
+    required: false
+    default: ""
+  context:
+    description: "Docker build context"
+    required: true
+    default: "./plugins"
+  dockerfile:
+    description: "Path to the Dockerfile"
+    required: true
+    default: "./plugins/docker/Dockerfile"
+  image_name:
+    description: "Container image name"
+    required: true
+    default: "bcgov/traction-plugins-acapy"
+  registry:
+    description: "Container registry hostname"
+    required: true
+    default: ghcr.io
+  registry_username:
+    description: "Container registry username"
+    required: true
+  registry_password:
+    description: "Container registry password or token"
+    required: true
+  platforms:
+    description: "Comma-separated target platforms for the image build"
+    required: false
+    default: "linux/amd64,linux/arm64"
+
+outputs:
+  image_tag:
+    description: "Image Tag"
+    value: ${{ steps.values.outputs.image_tag }}
+  image_version:
+    description: "Image Version"
+    value: ${{ steps.values.outputs.image_version }}
+  buildtime:
+    description: "Build Time"
+    value: ${{ steps.values.outputs.buildtime }}
+
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ inputs.ref != '' && inputs.ref ||  env.GITHUB_REF }}
+
+    # QEMU is only needed to emulate arm64 on the amd64 runner
+    - name: Set up QEMU
+      if: contains(inputs.platforms, 'arm64')
+      uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Login to GitHub Container Registry
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ${{ inputs.registry}}
+        username: ${{ inputs.registry_username}}
+        password: ${{ inputs.registry_password }}
+
+    - name: Prepare docker tags for image
+      id: meta
+      uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+      with:
+        images: ${{ inputs.registry }}/${{ inputs.image_name }}
+        tags: |
+          type=semver,pattern={{version}}
+          type=semver,pattern={{major}}.{{minor}}
+          type=ref,event=pr
+          type=sha
+
+    - name: Build and push image
+      id: builder
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.dockerfile }}
+        push: true
+        platforms: ${{ inputs.platforms }}
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        annotations: ${{ steps.meta.outputs.annotations }}
+        provenance: mode=min
+        sbom: true
+        cache-from: type=gha,scope=${{ inputs.image_name }}
+        cache-to: type=gha,mode=max,scope=${{ inputs.image_name }}
+
+    - id: values
+      shell: bash
+      run: |
+        echo "image_tag=${{ fromJSON(steps.meta.outputs.json).tags[0] }}" >> "$GITHUB_OUTPUT"
+        echo "image_version=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.version'] }}" >> "$GITHUB_OUTPUT"
+        echo "buildtime=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,96 @@
+services:
+  db-backup:
+    hostname: db-backup
+    container_name: db-backup
+    image: tiredofit/db-backup
+    user: ${PUID}:${PGID}
+    volumes:
+      - /mnt/nasbackups/dbbackups/:/backup
+      - ${DOCKERDIR}/includes/db-backup/post-script.sh:/assets/custom-scripts/post-script.sh
+      - ${DOCKERDIR}/logs/$HOSTNAME/db-backup:/logs
+      #source sqllite dbs
+      - $DOCKERDIR/appdata/frigate/config/:/mnt/frigate
+      - $DOCKERDIR/appdata/crowdsec/data/:/mnt/crowdsec
+      - $DOCKERDIR/appdata/home-assistant/:/mnt/home-assistant
+      - $DOCKERDIR/appdata/uptime-kuma/:/mnt/uptime-kuma
+    restart: unless-stopped
+    networks:
+      - app_proxy
+      - authentik-backend
+      - app_backend
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    secrets:
+      - authentik_postgresql_db
+      - authentik_postgresql_user
+      - authentik_postgresql_password
+    environment:
+      - TIMEZONE=$TZ
+      - CONTAINER_NAME=db-backup
+      - CONTAINER_ENABLE_MONITORING=FALSE
+      - USER_DBBACKUP=$PUID
+      - GROUP_DBBACKUP=$PGID
+      - DEBUG_MODE=FALSE
+      - DEBUG_BACKUP_INFLUX=FALSE
+
+      - BACKUP_JOB_CONCURRENCY=1     # Only run one job at a time
+      - DEFAULT_CHECKSUM=NONE        # Don't create checksums
+      - DEFAULT_COMPRESSION=ZSTD     # Compress all with ZSTD
+      - DEFAULT_BACKUP_INTERVAL=1440   # Backup every 1440 minutes
+      - DEFAULT_BACKUP_BEGIN=0030      # Start backing up at midnight thirty
+      - DEFAULT_CLEANUP_TIME=8640    # Cleanup backups after a week
+      
+      - DB01_TYPE=postgres
+      - DB01_HOST=authentik_postgresql
+      - DB01_NAME_FILE=$POSTGRES_DB_FILE
+      - DB01_USER_FILE=$POSTGRES_USER_FILE
+      - DB01_PASS_FILE=$POSTGRES_PASSWORD_FILE
+
+      - DB02_TYPE=redis
+      - DB02_HOST=authentik_redis
+      - DB02_BACKUP_BEGIN=0045
+
+      - DB03_TYPE=redis
+      - DB03_HOST=redis
+      - DB03_PASS=$REDIS_PASSWORD
+      - DB03_BACKUP_BEGIN=0100
+
+      - DB04_TYPE=influx
+      - DB04_HOST=influxdb
+      - DB04_USER=$INFLUX_USER
+      - DB04_PASS=$INFLUX_PASSWORD
+      - DB04_INFLUX_VERSION=2
+      - DB04_BACKUP_BEGIN=0115
+      
+      - DB05_TYPE=sqlite3
+      - DB05_HOST=/mnt/frigate/frigate.db
+      - DB05_BACKUP_BEGIN=0130
+
+      - DB06_TYPE=sqlite3
+      - DB06_HOST=/mnt/crowdsec/crowdsec.db   
+      - DB06_BACKUP_BEGIN=0145
+      
+      - DB07_TYPE=sqlite3
+      - DB07_HOST=/mnt/home-assistant/home-assistant_v2.db   
+      - DB07_BACKUP_BEGIN=0200
+      
+      - DB08_TYPE=sqlite3
+      - DB08_HOST=/mnt/uptime-kuma/kuma.db   
+      - DB08_BACKUP_BEGIN=0215
+
+      # Maria DB exists, but no DBs to backup, yet 
+      #- DB01_TYPE=mariadb
+      #- DB01_HOST=example-db-host
+      #- DB01_NAME=example
+      #- DB01_USER=example
+      #- DB01_PASS=examplepassword
+      #- DB01_BACKUP_INTERVAL=30        # (override) Backup every 30 minutes
+      #- DB01_BACKUP_BEGIN=+1           # (override) Backup starts immediately
+      #- DB01_CLEANUP_TIME=180        # (override) Cleanup backups they are older than 180 minutes
+      #- DB01_CHECKSUM=SHA1           # (override) Create a SHA1 checksum
+      #- DB01_COMPRESSION=GZ          # (override) Compress with GZIP

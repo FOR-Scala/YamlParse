@@ -1,0 +1,142 @@
+# compose/bff.yaml - Backend for Frontend service
+# Transparent proxy between alt-frontend-sv and alt-backend.
+# Enrollment is in-process (PKI_ENROLLMENT=enabled). There is no pki-agent
+# sidecar; a leftover sidecar on alt_butterfly_facade_certs is a dual writer.
+
+include:
+  - base.yaml
+  - pki.yaml
+
+# Distroless nonroot (uid 65532) must own the cert volume before the parent
+# writes 0400 keys. Idempotent. Mode 0750 — world-writable cert dirs are forbidden.
+x-pki-cert-volume-chown: &pki-cert-volume-chown
+  image: alpine:3.21
+  user: "0:0"
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+  command:
+    - sh
+    - -c
+    - mkdir -p /certs && chown -R 65532:65532 /certs && chmod 0750 /certs
+
+services:
+  alt-butterfly-facade:
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    image: ghcr.io/${GHCR_OWNER:-kaikei-e}/alt-alt-butterfly-facade:${IMAGE_TAG:-main}
+    build:
+      context: ../alt-butterfly-facade
+      dockerfile: Dockerfile
+    environment:
+      - BFF_PORT=9250
+      - BACKEND_CONNECT_URL=http://alt-backend:9101
+      # Admin Connect-RPC services live on alt-backend's internal listener.
+      - BACKEND_INTERNAL_CONNECT_URL=http://alt-backend:9102
+      # Bearer token the admin/admin-monitor proxies present to alt-backend's
+      # :9102 listener (config.LoadOperatorAuth requires it there). Same
+      # secret as alt-backend's OPERATOR_TOKEN_FILE in compose/core.yaml.
+      - BACKEND_OPERATOR_TOKEN_FILE=/run/secrets/backend_operator_token
+      - BACKEND_REST_URL=http://alt-backend:9000
+      - BACKEND_TOKEN_VERIFY_KEY_FILE=/run/secrets/backend_token_verify_key
+      - BACKEND_TOKEN_ISSUER=auth-hub
+      - BACKEND_TOKEN_AUDIENCE=alt-backend
+      - BFF_REQUEST_TIMEOUT=30s
+      - BFF_STREAMING_TIMEOUT=40m
+      - TTS_PROXY=enabled
+      - TTS_CONNECT_URL=https://tts-speaker:9443
+      # Service-specific (not the shared MTLS_LISTEN=true default other
+      # services use, e.g. compose/auth.yaml auth-hub): no caller dials
+      # alt-butterfly-facade:9443 today, so this listener stays closed
+      # until one with a client cert appears.
+      - MTLS_LISTEN=${ALT_BUTTERFLY_FACADE_MTLS_LISTEN:-false}
+      - MTLS_PORT=9443
+      - MTLS_CERT_FILE=/certs/svc-cert.pem
+      - MTLS_KEY_FILE=/certs/svc-key.pem
+      - MTLS_CA_FILE=/trust/ca-bundle.pem
+      - MTLS_CLIENT_AUTH=${ALT_BUTTERFLY_FACADE_MTLS_CLIENT_AUTH:-}
+      - MTLS_ALLOWED_PEERS=${ALT_BUTTERFLY_FACADE_MTLS_ALLOWED_PEERS:-}
+      # Outbound mTLS is OFF, and that is an explicit value rather than an
+      # unset one (rule 9): main.go logs `mtls_enforce_disabled` with every
+      # upstream it resolved, so the state is visible at startup.
+      #
+      # Why it is off after the 3-binary split (ADR-000954): this service
+      # proxies alt-backend's *browser* Connect services and its *admin*
+      # Connect services, and neither moved to alt-data-hub. cmd/datahub
+      # registers exactly one handler — `services.datahub.v1.DataHubService`
+      # (ADR-000954 D7) — and its
+      # dataHubHandler 404s everything else, so repointing this hop at
+      # https://alt-data-hub:9443 would connect and then 404 every RPC.
+      # cmd/backend, meanwhile, no longer opens an mTLS listener at all
+      # (config.RejectBackendMTLSListenerEnv makes re-adding one a startup
+      # error), so https://alt-backend:9443 has nothing behind it either.
+      # The only reachable targets are the plaintext BACKEND_CONNECT_URL /
+      # BACKEND_INTERNAL_CONNECT_URL / BACKEND_REST_URL above.
+      #
+      # Turning this back on needs an mTLS target that serves the browser and
+      # admin surfaces; ADR-000954 schedules that peer repoint for Wave 2.
+      # Setting ALT_BUTTERFLY_FACADE_MTLS_ENFORCE=true today makes every
+      # Connect RPC fail: newMTLSBackendTransport hands the backend client an
+      # http2.Transport with AllowHTTP unset, which refuses an http:// URL.
+      #
+      # BACKEND_CONNECT_MTLS_URL / BACKEND_MTLS_SERVER_NAME are deliberately
+      # absent. The first pointed at the removed alt-backend :9443; the second
+      # was never read by this binary at all (newMTLSBackendTransport leaves
+      # ServerName empty on purpose so SNI follows each request's URL host).
+      - MTLS_ENFORCE=${ALT_BUTTERFLY_FACADE_MTLS_ENFORCE:-false}
+      # Acolyte runs in-process HTTP/1.1 mTLS on :9443; always used
+      # independently of MTLS_ENFORCE via a dedicated HTTP/1.1 transport.
+      - ACOLYTE_CONNECT_MTLS_URL=https://acolyte-orchestrator:9443
+      - PKI_ENROLLMENT=enabled
+      - CERT_SUBJECT=alt-butterfly-facade
+      - CERT_SANS=alt-butterfly-facade,localhost
+      - CERT_PATH=/certs/svc-cert.pem
+      - KEY_PATH=/certs/svc-key.pem
+      - STEP_CA_URL=https://step-ca:9000
+      - STEP_CA_ROOT_FILE=/trust/ca-bundle.pem
+      - STEP_CA_PROVISIONER=pki-agent-alt-butterfly-facade
+      - STEP_CA_PROVISIONER_PASSWORD_FILE=/run/secrets/pki-agent-alt-butterfly-facade-jwk
+      - RENEW_AT_FRACTION=0.66
+      - OPS_LISTEN=:9110
+    secrets:
+      - backend_token_verify_key
+      - pki-agent-alt-butterfly-facade-jwk
+      - backend_operator_token
+    ports:
+      # The frontend calls the BFF over the container network; browsers reach
+      # it through plecto. Loopback bind keeps local curl / e2e working.
+      - "127.0.0.1:9250:9250"
+      # mTLS :9443 intentionally not published (internal east-west only)
+    volumes:
+      - alt_butterfly_facade_certs:/certs
+      - pki_trust_bundle:/trust:ro
+    pre_start:
+      - <<: *pki-cert-volume-chown
+    depends_on:
+      alt-backend:
+        condition: service_healthy
+      auth-hub:
+        condition: service_healthy
+      step-ca-bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/alt-butterfly-facade", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+    mem_limit: 128m
+    networks:
+      - alt-network
+    deploy:
+      resources:
+        reservations:
+          memory: 64M
+    labels:
+      - rask.group=alt-bff
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,0 +1,32 @@
+---
+- name: Restart an approved deployment
+  hosts: local
+  gather_facts: false
+  become: false
+  tags: [never, selfhost_restart]
+  tasks:
+    - name: Require an explicit Kubernetes target
+      ansible.builtin.assert:
+        that:
+          - selfhost_namespace is match('^[a-z0-9][a-z0-9-]*$')
+          - selfhost_release is match('^[a-z0-9][a-z0-9-]*$')
+          - selfhost_context | length > 0
+          - selfhost_kubeconfig is match('^/')
+    - name: Require an exact deployment name and matching release owner
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ selfhost_kubeconfig }}", --context, "{{ selfhost_context }}", --namespace, "{{ selfhost_namespace }}", get, deployment, "{{ selfhost_release }}", -o, json]
+      register: selfhost_workload
+      check_mode: false
+      changed_when: false
+      no_log: true
+      failed_when: >-
+        selfhost_workload.rc != 0 or
+        (selfhost_workload.stdout | from_json).metadata.annotations.get('meta.helm.sh/release-name', '') != selfhost_release
+    - name: Request a rolling restart
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ selfhost_kubeconfig }}", --context, "{{ selfhost_context }}", --namespace, "{{ selfhost_namespace }}", rollout, restart, "deployment/{{ selfhost_release }}"]
+      changed_when: true
+    - name: Wait for the deployment to settle
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ selfhost_kubeconfig }}", --context, "{{ selfhost_context }}", --namespace, "{{ selfhost_namespace }}", rollout, status, "deployment/{{ selfhost_release }}", --timeout=5m]
+      changed_when: false

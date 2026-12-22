@@ -1,0 +1,183 @@
+name: all_experiments_pipeline
+
+steps:
+  - id: grouped_holdout_full_train
+    kind: train-suite
+    config: configs/experiments/grouped_holdout_full_all_models.yaml
+
+  - id: grouped_holdout_minimal_train
+    kind: train-suite
+    config: configs/experiments/grouped_holdout_minimal_all_models.yaml
+
+  - id: fewshot_sgs_full_train
+    kind: train-suite
+    config: configs/experiments/fewshot_sgs_full_all_models.yaml
+
+  - id: fewshot_sgs_minimal_train
+    kind: train-suite
+    config: configs/experiments/fewshot_sgs_minimal_all_models.yaml
+
+  - id: fewshot_gpu_a100_full_train
+    kind: train-suite
+    config: configs/experiments/fewshot_gpu_a100_full_all_models.yaml
+
+  - id: fewshot_gpu_a100_minimal_train
+    kind: train-suite
+    config: configs/experiments/fewshot_gpu_a100_minimal_all_models.yaml
+
+  - id: fewshot_hnsw_full_train
+    kind: train-suite
+    config: configs/experiments/fewshot_hnsw_full_all_models.yaml
+
+  - id: fewshot_hnsw_minimal_train
+    kind: train-suite
+    config: configs/experiments/fewshot_hnsw_minimal_all_models.yaml
+
+  - id: fewshot_ivfpq_full_train
+    kind: train-suite
+    config: configs/experiments/fewshot_ivfpq_full_all_models.yaml
+
+  - id: fewshot_ivfpq_minimal_train
+    kind: train-suite
+    config: configs/experiments/fewshot_ivfpq_minimal_all_models.yaml
+
+  - id: fewshot_sgs_full_finetune
+    kind: finetune-suite
+    config: configs/experiments/fewshot_sgs_full_finetune_models.yaml
+    base_suite_from_step: fewshot_sgs_full_train
+
+  - id: fewshot_sgs_minimal_finetune
+    kind: finetune-suite
+    config: configs/experiments/fewshot_sgs_minimal_finetune_models.yaml
+    base_suite_from_step: fewshot_sgs_minimal_train
+
+  - id: fewshot_gpu_a100_full_finetune
+    kind: finetune-suite
+    config: configs/experiments/fewshot_gpu_a100_full_finetune_models.yaml
+    base_suite_from_step: fewshot_gpu_a100_full_train
+
+  - id: fewshot_gpu_a100_minimal_finetune
+    kind: finetune-suite
+    config: configs/experiments/fewshot_gpu_a100_minimal_finetune_models.yaml
+    base_suite_from_step: fewshot_gpu_a100_minimal_train
+
+  - id: fewshot_hnsw_full_finetune
+    kind: finetune-suite
+    config: configs/experiments/fewshot_hnsw_full_finetune_models.yaml
+    base_suite_from_step: fewshot_hnsw_full_train
+
+  - id: fewshot_hnsw_minimal_finetune
+    kind: finetune-suite
+    config: configs/experiments/fewshot_hnsw_minimal_finetune_models.yaml
+    base_suite_from_step: fewshot_hnsw_minimal_train
+
+  - id: fewshot_ivfpq_full_finetune
+    kind: finetune-suite
+    config: configs/experiments/fewshot_ivfpq_full_finetune_models.yaml
+    base_suite_from_step: fewshot_ivfpq_full_train
+
+  - id: fewshot_ivfpq_minimal_finetune
+    kind: finetune-suite
+    config: configs/experiments/fewshot_ivfpq_minimal_finetune_models.yaml
+    base_suite_from_step: fewshot_ivfpq_minimal_train
+
+  - id: public_collection
+    kind: report-collection
+    config: configs/experiments/all_public_suites_collection.yaml
+    suite_inputs_from_steps:
+      - from_step: grouped_holdout_full_train
+        label: grouped_holdout_full
+        feature_set: full
+        regime: grouped_holdout
+        split_family: train
+      - from_step: grouped_holdout_minimal_train
+        label: grouped_holdout_minimal
+        feature_set: minimal
+        regime: grouped_holdout
+        split_family: train
+      - from_step: fewshot_sgs_full_train
+        label: fewshot_sgs_full_base
+        feature_set: full
+        regime: fewshot_system_sgs
+        split_family: train
+      - from_step: fewshot_sgs_minimal_train
+        label: fewshot_sgs_minimal_base
+        feature_set: minimal
+        regime: fewshot_system_sgs
+        split_family: train
+      - from_step: fewshot_gpu_a100_full_train
+        label: fewshot_gpu_a100_full_base
+        feature_set: full
+        regime: fewshot_system_gpu_a100
+        split_family: train
+      - from_step: fewshot_gpu_a100_minimal_train
+        label: fewshot_gpu_a100_minimal_base
+        feature_set: minimal
+        regime: fewshot_system_gpu_a100
+        split_family: train
+      - from_step: fewshot_hnsw_full_train
+        label: fewshot_hnsw_full_base
+        feature_set: full
+        regime: fewshot_algorithm_hnsw
+        split_family: train
+      - from_step: fewshot_hnsw_minimal_train
+        label: fewshot_hnsw_minimal_base
+        feature_set: minimal
+        regime: fewshot_algorithm_hnsw
+        split_family: train
+      - from_step: fewshot_ivfpq_full_train
+        label: fewshot_ivfpq_full_base
+        feature_set: full
+        regime: fewshot_algorithm_ivfpq
+        split_family: train
+      - from_step: fewshot_ivfpq_minimal_train
+        label: fewshot_ivfpq_minimal_base
+        feature_set: minimal
+        regime: fewshot_algorithm_ivfpq
+        split_family: train
+      - from_step: fewshot_sgs_full_finetune
+        label: fewshot_sgs_full_finetune
+        feature_set: full
+        regime: fewshot_system_sgs
+        split_family: finetune
+      - from_step: fewshot_sgs_minimal_finetune
+        label: fewshot_sgs_minimal_finetune
+        feature_set: minimal
+        regime: fewshot_system_sgs
+        split_family: finetune
+      - from_step: fewshot_gpu_a100_full_finetune
+        label: fewshot_gpu_a100_full_finetune
+        feature_set: full
+        regime: fewshot_system_gpu_a100
+        split_family: finetune
+      - from_step: fewshot_gpu_a100_minimal_finetune
+        label: fewshot_gpu_a100_minimal_finetune
+        feature_set: minimal
+        regime: fewshot_system_gpu_a100
+        split_family: finetune
+      - from_step: fewshot_hnsw_full_finetune
+        label: fewshot_hnsw_full_finetune
+        feature_set: full
+        regime: fewshot_algorithm_hnsw
+        split_family: finetune
+      - from_step: fewshot_hnsw_minimal_finetune
+        label: fewshot_hnsw_minimal_finetune
+        feature_set: minimal
+        regime: fewshot_algorithm_hnsw
+        split_family: finetune
+      - from_step: fewshot_ivfpq_full_finetune
+        label: fewshot_ivfpq_full_finetune
+        feature_set: full
+        regime: fewshot_algorithm_ivfpq
+        split_family: finetune
+      - from_step: fewshot_ivfpq_minimal_finetune
+        label: fewshot_ivfpq_minimal_finetune
+        feature_set: minimal
+        regime: fewshot_algorithm_ivfpq
+        split_family: finetune
+
+execution:
+  continue_on_error: false
+
+output:
+  out_root: artifacts/experiment_pipelines

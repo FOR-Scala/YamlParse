@@ -1,0 +1,37 @@
+---
+es:
+  public:
+    email_preferences:
+      greeting_html: Hola <strong>%{name}</strong>, elige qué comunicaciones quieres
+        recibir de %{workspace}.
+      page_title: Preferencias de email
+      save: Guardar preferencias
+      title: Preferencias de email
+      unsubscribe_all: Darse de baja de todas las comunicaciones
+      unsubscribe_all_confirm: "¿Dejar de recibir cualquier email de marketing de
+        %{workspace}?"
+    email_tracking_leaving:
+      body: Este enlace de un email te lleva a %{host}. Continúa solo si confías en
+        este sitio.
+      continue: Continuar
+      page_title: Saliendo de Cream
+      title: Vas a salir de Cream
+    email_unsubscribe_confirm:
+      body: "¿Quieres dejar de recibir estos emails de %{workspace}?"
+      body_all: "¿Quieres dejar de recibir cualquier email de marketing de %{workspace}?"
+      manage: Gestionar preferencias
+      page_title: Confirmar baja
+      submit: Darme de baja
+      title: Confirmar baja
+    email_unsubscribed:
+      body: Has sido dado de baja correctamente. No recibirás más emails de marketing
+        en esta categoría.
+      page_title: Baja confirmada
+      title: Baja confirmada
+    lead_forms:
+      default_title: Formulario
+      gdpr_required: Debes aceptar la política de privacidad para enviar el formulario.
+      phone_prefix_aria: Prefijo de país
+      submit_failed: No se pudo enviar el formulario.
+      submitted: Gracias. Hemos recibido tu solicitud.
+      turnstile_failed: No hemos podido verificar que eres una persona. Vuelve a intentarlo.

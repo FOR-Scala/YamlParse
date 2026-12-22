@@ -1,0 +1,57 @@
+# From https://github.com/quarto-dev/quarto-actions/blob/main/examples/quarto-publish-example.yml 
+on:
+    push:
+      branches: main
+    workflow_run:
+      workflows: ["Copy daily"]
+      types:
+        - completed
+
+name: Assemble hourly and daily data sets
+  
+  # you need these permissions to publish to GitHub pages
+  # permissions: 
+  #     contents: write
+  #     pages: write
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # From https://github.com/r-lib/actions/tree/v2-branch/setup-r
+      - name: Set up R
+        uses: r-lib/actions/setup-r@v2
+        
+      - name: Set up R dependencies
+        uses: r-lib/actions/setup-renv@v2
+
+      - name: Update Hourly data set
+        run: Rscript R/cleaning/clean_hourly.R
+
+      - name: Update Daily data set
+        run: Rscript R/cleaning/clean_daily.R
+
+      - name: Commit data sets
+        run: |
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git config --global user.name "GHA Bot"
+          git pull
+          git add data/hourly/hourly.rds
+          git add data/daily/daily.rds
+          set +e  # Grep succeeds with nonzero exit codes to show results.
+          git status | grep modified
+          if [ $? -eq 0 ]
+          then
+            set -e
+            git commit -am "Update hourly/daily data set"
+            git push
+          else
+            set -e
+            echo "No changes since last run"
+          fi
+

@@ -1,0 +1,58 @@
+# Copyright (c) 2024 Contributors to the Eclipse Foundation
+#
+# See the NOTICE file(s) distributed with this work for additional
+# information regarding copyright ownership.
+#
+# This program and the accompanying materials are made available under
+# the terms of the Apache License, Version 2.0, which is available at
+# https://www.apache.org/licenses/LICENSE-2.0
+#
+# SPDX-License-Identifier: Apache-2.0
+
+version: "3"
+
+volumes:
+  postgres_data:
+    driver: local
+services:
+  postgres:
+    image: postgres:16.4
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: <db-username>
+      POSTGRES_PASSWORD: <db-password>
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.6.3
+    environment:
+      KC_PROXY_PROTOCOL_ENABLED: "false"
+      KC_PROXY_HEADERS: xforwarded
+      KC_DB: postgres
+      KC_DB_SCHEMA: public
+      KC_DB_URL_HOST: postgres
+      KC_DB_URL_DATABASE: keycloak
+      KC_DB_USERNAME: <db-username>
+      KC_DB_PASSWORD: <db-password>
+      KC_BOOTSTRAP_ADMIN_USERNAME: <admin-username>
+      KC_BOOTSTRAP_ADMIN_PASSWORD: <admin-password>
+      KC_HOSTNAME: "keycloak.eclipse-aerios.eu"
+      KC_HOSTNAME_STRICT: "false"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "false"
+      KC_HTTP_RELATIVE_PATH: ""
+      # Enable TLS
+      # KC_HTTPS_CERTIFICATE_FILE: /etc/certs/cert.pem
+      # KC_HTTPS_CERTIFICATE_KEY_FILE: /etc/certs/key.pem
+    ports:
+      - 8080:8080
+      # Optional to expose the management port (only if health or metrics are enabled)
+      # - 9000:9000
+      # Enable TLS
+      # - 8443:8443
+    # Enable TLS
+    # volumes:
+    #   - ./certs:/etc/keycloak/certs
+    depends_on:
+      - postgres

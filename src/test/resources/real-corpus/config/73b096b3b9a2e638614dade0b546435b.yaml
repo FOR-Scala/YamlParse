@@ -1,0 +1,583 @@
+# RxRx1-WILDS Configuration with ResNet-50 Backbone
+
+# Model Configuration
+model:
+  architecture: "resnet50"
+  num_classes: 1139
+  initial_channels: 64
+  pretrained: true  # Train from scratch (no pretrained)
+
+# Data Configuration
+data:
+  dataset: "rxrx1"
+  batch_size: 75
+  eval_batch_size: 128
+  num_workers: 6
+  pin_memory: true
+  download: true
+  root_dir: "data"
+  split_scheme: "official"
+  splits:
+    train: "train"
+    val: "val"
+    test: "test"
+  normalization:
+    mean: null  # auto-estimated on first run
+    std: null   # auto-estimated on first run
+    recompute: false
+  stat_estimation:
+    max_images: 4000
+    batch_size: 64
+    num_workers: 4
+  augmentation:
+    strong: true
+    input_size: 224
+    scale_min: 0.8
+    scale_max: 1.0
+    color_jitter:
+      brightness: 0.25
+      contrast: 0.25
+    gaussian_blur:
+      enabled: true
+      kernel_size: 3
+      sigma: [0.1, 1.0]
+    gaussian_noise:
+      enabled: false
+      sigma: 0.03
+    random_erasing:
+      enabled: false
+      p: 0.25
+      scale: [0.02, 0.08]
+      ratio: [0.3, 3.3]
+      value: "random"
+  evaluation:
+    resize: 256
+    center_crop: 224
+# Optimizer Configuration
+optimizers:
+  adam:
+    lr: 0.001
+    betas: [0.9, 0.999]
+    weight_decay: 0.0001
+
+  adamw:
+    lr: 0.0003
+    betas: [0.9, 0.999]
+    weight_decay: 0.00001
+
+  sgd:
+    lr: 0.10
+    momentum: 0.90
+    weight_decay: 0.00010
+    nesterov: true
+
+  nadam:
+    lr: 0.001
+    betas: [0.9, 0.999]
+    weight_decay: 0.0001
+
+  Adagrad: 
+    lr: 0.00001
+
+  amsgrad:
+    lr: 0.00001
+    betas: [0.9, 0.999]
+    weight_decay: 0.0
+
+  adabelief:
+    lr: 0.00001
+    betas: [0.90, 0.999]
+    eps: 0.00000001
+    weight_decay: 0.00010
+
+  yogi:
+    lr: 0.00001
+    betas: [0.9, 0.999]
+    weight_decay: 0.0
+
+  qhadam:
+    lr: 0.000010
+    betas: [0.9, 0.999]
+    nus: [0.7, 1.0]
+    weight_decay: 0.0
+
+  adamp:
+    lr: 0.000010
+    betas: [0.9, 0.999]
+    weight_decay: 0.0
+
+  novograd:
+    lr: 0.00001
+    betas: [0.95, 0.98]
+    weight_decay: 0.0
+
+  lion:
+    lr: 0.000010
+    betas: [0.9, 0.99]
+    weight_decay: 0.0
+
+
+  ranger:
+    lr: 0.00070
+    betas: [0.95, 0.999]
+    weight_decay: 0.0
+    alpha: 0.5
+    k: 5
+    N_sma_threshold: 5
+    eps: 0.00001
+
+  ranger21:
+    lr: 0.001
+    betas: [0.9, 0.999]
+    weight_decay: 0.0001
+    beta0: 0.9
+    eps: 0.00000001
+    num_iterations: 400
+
+  adan:
+    lr: 0.00012
+    betas: [0.98, 0.92, 0.99]
+    weight_decay: 0.0
+
+  AdaHessian:
+    lr: 0.15
+    betas: [0.9, 0.999]
+    weight_decay: 0.0
+    eps: 0.0001
+    hessian_power: 0.5
+
+  rmsprop:
+    lr: 0.00001
+    alpha: 0.9
+    momentum: 0.9
+    weight_decay: 0.0001
+    centered: true
+
+  radam:
+    lr: 0.001
+    betas: [0.9, 0.999]
+    weight_decay: 0.0001
+
+  adai:
+    lr: 0.1
+    betas: [0.9, 0.99]
+    weight_decay: 0.0004
+    decoupled: true
+    eps: 0.001
+
+  gravity:
+    lr: 0.00001
+    beta: 0.9
+    alpha: 0.01
+
+  TAM:
+    lr: 0.2
+
+  SPlus:
+    lr: 0.20
+
+  Fromage:
+    lr: 0.01
+
+  AggMo:
+    lr: 0.1
+
+  GaLore:
+    lr: 0.01
+
+  ADOPT:
+    lr: 0.0001
+
+  fira:
+    lr: 0.01
+
+  Apollo:
+    lr: 0.01
+    weight_decay: 0.0001
+    eps: 0.0001
+
+  AccSGD:
+    lr: 0.00001
+    kappa: 10000 
+    xi: 10.0
+
+  PID:
+    lr: 0.085
+
+  ASGD:
+    lr: 0.00001
+
+  SGDW:
+    lr: 0.00001
+
+  AdaNorm:
+    lr: 0.00001
+
+  Nero:
+    lr: 0.01
+
+
+# Bayesian Optimization Configuration
+bayesian_optimization:
+  num_optimizers: 5  # Default number of optimizers to combine
+  max_trials: 50     # Maximum number of trials
+  n_initial_points: 10  # Number of random initial points
+  epochs_per_trial: 30  # Training epochs per trial
+  acquisition_function: "EI"  # Expected Improvement
+  update_interval: 10  # Live update interval in seconds
+  use_active_optimizers: true 
+  # Advanced settings
+
+  # Early stopping for trials
+  early_stopping:
+    enabled: false
+    patience: 5
+    min_delta: 0.001
+
+# Improved game theory configuration
+game_theory:
+  eta: 0.2
+  eta_decay: 0.9
+  eta_decay_steps: 1000
+  max_payoff: 1.0
+  epsilon_initial: 0.4
+  epsilon_decay: 0.995
+  history_length: 100
+  strategy_momentum_beta: 0.9
+  payoff_decay: 0.99
+
+# Optimizer pool configuration
+optimizer_pool:
+  num_active: 7
+  num_backup: 3
+  active_optimizers:
+    - sgd
+    - nadam
+    - adam
+    - adamw
+    - ranger 
+    - adan 
+    - lion
+  failure_threshold: -0.15
+  consecutive_failure_limit: 3
+  catastrophic_drop: 0.3
+  catastrophic_failure_limit: 2
+  blacklist_threshold: 2
+  compatibility_groups:
+      momentum_based:
+        enabled: false
+        members: ["sgd", "rmsprop", "novograd"]
+        characteristics:
+          base_type: "gradient_descent"
+          uses_momentum: true
+          uses_adaptive_lr: false
+          stability: "high"
+        swap_priority: 2
+        internal_swap_only: false
+      adam_family:
+        enabled: false
+        members: ["adam", "adamw", "nadam", "amsgrad"]
+        characteristics:
+          base_type: "adam"
+          uses_momentum: true
+          uses_adaptive_lr: true
+          has_bias_correction: true
+          stability: "very_high"
+        swap_priority: 1
+        internal_swap_only: false
+      adam_advanced:
+        enabled: false
+        members: ["radam", "adan"]
+        characteristics:
+          base_type: "adam_improved"
+          uses_momentum: true
+          uses_adaptive_lr: true
+          has_warmup: true
+          stability: "high"
+        swap_priority: 1
+        internal_swap_only: false
+      adaptive_family:
+        enabled: false
+        members: ["adabelief", "yogi", "adamp"]
+        characteristics:
+          base_type: "adaptive"
+          uses_momentum: true
+          uses_adaptive_lr: true
+          has_special_convergence: true
+          stability: "medium_high"
+        swap_priority: 2
+        internal_swap_only: false
+      hybrid_family:
+        enabled: false
+        members: ["ranger", "ranger21", "qhadam"]
+        characteristics:
+          base_type: "hybrid"
+          combines_methods: true
+          uses_lookahead: true
+          stability: "medium"
+        swap_priority: 3
+        internal_swap_only: false
+      experimental:
+        enabled: false
+        members: ["lion", "gravity", "adai", "AdaHessian"]
+        characteristics:
+          base_type: "experimental"
+          uses_special_math: true
+          stability: "variable"
+        swap_priority: 4
+        internal_swap_only: true
+  compatibility_rules:
+      allow_cross_group_swap: true
+      prefer_same_group: true
+      state_transfer_compatible:
+        sgd: ["rmsprop", "novograd", "adam", "nadam"]
+        rmsprop: ["sgd", "adam", "amsgrad"]
+        novograd: ["sgd", "adam", "adamw"]
+        adam: ["adamw", "nadam", "amsgrad", "radam", "adan"]
+        adamw: ["adam", "nadam", "amsgrad", "radam", "adan"]
+        nadam: ["adam", "adamw", "amsgrad", "radam"]
+        amsgrad: ["adam", "adamw", "nadam", "radam"]
+        radam: ["adam", "adamw", "nadam", "ranger", "ranger21"]
+        adan: ["adam", "adamw", "radam"]
+        adabelief: ["yogi", "adamp", "adam", "adamw"]
+        yogi: ["adabelief", "adamp", "adam"]
+        adamp: ["adabelief", "yogi", "qhadam"]
+        ranger: ["ranger21", "radam", "adam"]
+        ranger21: ["ranger", "radam", "adam"]
+        qhadam: ["adamp", "adam", "nadam"]
+        lion: ["adamw", "adam"]
+        gravity: []
+        adai: ["adam", "sgd"]
+        AdaHessian: []
+      preferred_swaps:
+        sgd:
+          first_choice: ["radam", "adamw", "adam"]
+          second_choice: ["nadam", "adai"]
+          third_choice: ["rmsprop", "novograd"]
+          avoid: ["lion", "gravity", "AdaHessian"]
+        rmsprop:
+          first_choice: ["sgd", "adam"]
+          second_choice: ["amsgrad", "adamw"]
+          third_choice: ["novograd"]
+          avoid: ["experimental"]
+        novograd:
+          first_choice: ["adam", "adamw"]
+          second_choice: ["sgd", "rmsprop"]
+          third_choice: ["radam"]
+          avoid: ["lion", "gravity"]
+        adam:
+          first_choice: ["adamw", "nadam", "amsgrad"]
+          second_choice: ["radam", "adan"]
+          third_choice: ["adabelief", "ranger"]
+          avoid: ["sgd", "gravity", "AdaHessian"]
+        adamw:
+          first_choice: ["adam", "nadam", "amsgrad"]
+          second_choice: ["radam", "adan"]
+          third_choice: ["ranger", "lion"]
+          avoid: ["sgd", "gravity"]
+        nadam:
+          first_choice: ["adam", "adamw", "amsgrad"]
+          second_choice: ["radam", "qhadam"]
+          third_choice: ["ranger"]
+          avoid: ["sgd", "experimental"]
+        amsgrad:
+          first_choice: ["adam", "adamw", "nadam"]
+          second_choice: ["radam"]
+          third_choice: ["rmsprop"]
+          avoid: ["experimental"]
+        radam:
+          first_choice: ["ranger", "ranger21", "adam"]
+          second_choice: ["adamw", "nadam", "adan"]
+          third_choice: ["amsgrad"]
+          avoid: ["sgd", "gravity"]
+        adan:
+          first_choice: ["radam", "adam", "adamw"]
+          second_choice: ["nadam"]
+          third_choice: ["ranger"]
+          avoid: ["sgd", "rmsprop"]
+        adabelief:
+          first_choice: ["yogi", "adamp"]
+          second_choice: ["adam", "adamw", "amsgrad"]
+          third_choice: ["ranger", "radam"]
+          avoid: ["sgd", "lion"]
+        yogi:
+          first_choice: ["adabelief", "adamp"]
+          second_choice: ["adam", "adamw"]
+          third_choice: ["ranger"]
+          avoid: ["sgd", "novograd"]
+        adamp:
+          first_choice: ["adabelief", "yogi", "qhadam"]
+          second_choice: ["adam", "adamw"]
+          third_choice: ["nadam"]
+          avoid: ["sgd", "experimental"]
+        ranger:
+          first_choice: ["ranger21", "radam"]
+          second_choice: ["adam", "adamw", "nadam"]
+          third_choice: ["adabelief"]
+          avoid: ["sgd", "gravity"]
+        ranger21:
+          first_choice: ["ranger", "radam"]
+          second_choice: ["adam", "adamw", "adan"]
+          third_choice: ["adabelief"]
+          avoid: ["sgd", "novograd"]
+        qhadam:
+          first_choice: ["adamp", "nadam"]
+          second_choice: ["adam", "adamw"]
+          third_choice: ["ranger"]
+          avoid: ["sgd", "rmsprop"]
+        lion:
+          first_choice: ["adamw", "adam"]
+          second_choice: ["gravity", "adai"]
+          third_choice: ["radam", "adan"]
+          avoid: ["sgd", "rmsprop", "AdaHessian"]
+        gravity:
+          first_choice: ["adai", "lion"]
+          second_choice: ["AdaHessian"]
+          third_choice: []
+          avoid: ["adam_family", "momentum_based"]
+        adai:
+          first_choice: ["gravity", "lion"]
+          second_choice: ["adam", "sgd"]
+          third_choice: ["adamw", "radam"]
+          avoid: ["AdaHessian"]
+        AdaHessian:
+          first_choice: ["gravity"]
+          second_choice: ["lion", "adai"]
+          third_choice: []
+          avoid: ["momentum_based", "adam_family"]
+  group_interactions:
+      enabled: false
+      momentum_based:
+        compatible_with: ["adam_family", "adam_advanced"]
+        incompatible_with: ["experimental"]
+      adam_family:
+        compatible_with: ["adam_advanced", "adaptive_family", "hybrid_family"]
+        incompatible_with: []
+      adam_advanced:
+        compatible_with: ["adam_family", "hybrid_family", "adaptive_family"]
+        incompatible_with: ["momentum_based"]
+      adaptive_family:
+        compatible_with: ["adam_family", "adam_advanced", "hybrid_family"]
+        incompatible_with: ["momentum_based"]
+      hybrid_family:
+        compatible_with: ["adam_family", "adam_advanced", "adaptive_family"]
+        incompatible_with: ["momentum_based", "experimental"]
+      experimental:
+        compatible_with: ["experimental"]
+        incompatible_with: ["momentum_based", "hybrid_family"]
+  lr_scaling_rules:
+      from_high_to_low:
+        scale_factor: 0.01
+        applies_to:
+          - from: ["sgd", "gravity", "adai"]
+            to: ["adam_family", "adam_advanced", "adaptive_family"]
+      from_low_to_high:
+        scale_factor: 10.0
+        applies_to:
+          - from: ["adam_family", "adam_advanced"]
+            to: ["sgd", "gravity", "adai"]
+      special_cases:
+        AdaHessian:
+          override_lr: 0.15
+          no_scaling: true
+        lion:
+          max_lr: 0.0003
+          force_clip: true
+  swap_recovery:
+    grace_period_epochs: 5
+    relaxed_threshold_factor: 1.5
+    reset_payoff_history: true
+    transfer_momentum: true
+    transfer_mode: "adaptive"
+    momentum_scaling: 0.5
+    adaptive_lr:
+      enabled: true
+      mode: "progressive"
+      warmup_epochs: 3
+      initial_scale: 0.5
+      target_scale: 1.0
+
+# Improved PPO configuration
+ppo:
+  gamma: 0.99
+  gae_lambda: 0.97
+  clip_ratio: 0.2
+  value_clip: 0.3
+  entropy_coef: 0.01
+  actor_lr: 0.00025
+  critic_lr: 0.0005
+  buffer_size: 2048
+  min_buffer_size: 512
+  trust_region_threshold: 0.02
+  trust_region_alpha: 0.5
+  lyapunov_lambda: 0.5
+  max_grad_norm: 0.5
+  # New: stronger game theory integration
+  min_game_blend_factor: 0.5  # Increased from 0.05
+  initial_game_blend_factor: 0.5  # Increased from 0.3
+  game_blend_decay_rate: 2000  # Slower decay
+
+
+training:
+  max_epochs: 200
+  warmup_epochs: 17
+  warmup_patience: 17
+  warmup_optimizer: "sgd"  # Use adam for warmup (generally stable)
+  dropafter_warmup: true
+  return_on_equilibrium: false
+  gradient_clip_norm: 2.0
+  gradient_sanity_check: true
+  use_scheduler: false
+  scheduler_eta_min: 0.000001
+  label_smoothing: 0.0
+  state_history_length: 15
+  state_features: 19
+  # New debugging flags
+  debug_optimizer_selection: true  # Enable detailed logging
+  stop_on_equilibrium: true  # Continue training even after equilibrium
+  mini_batch_rl:
+    enabled: true
+    stride: 1
+    ema_beta: 0.9
+    reward_weights:
+      loss: 0.6
+      acc: 0.25
+      grad_var: 0.1
+      grad_mean: 0.05
+  phases:
+    warmup:
+      min_val_acc: 0.5
+      plateau_threshold: 0.001
+      min_epochs: 10
+    hybrid:
+      target_conv_percentile: 25
+      target_conv_factor: 0.55
+      conv_variance_threshold: 0.02
+      stagnation_epochs: 30
+      stagnation_improvement: 0.002
+      divergence_detection:
+        nash_conv_threshold: 0.10
+        min_epochs_for_check: 10
+        use_ema_for_detection: true
+        ema_alpha: 0.3
+    equilibrium:
+      convergence_verified: false
+
+# Logging Configuration
+logging:
+  log_dir: "logs"
+  tensorboard: true
+  log_interval: 10
+  checkpoint_interval: 5
+  save_best_only: false
+  verbose: 1
+
+system:
+  device: cuda
+  mixed_precision: true
+  seed: 62023
+  deterministic: false
+  benchmark: true
+  cuda_retries: 10
+  cuda_retry_wait: 10
+  trial_sleep: 10

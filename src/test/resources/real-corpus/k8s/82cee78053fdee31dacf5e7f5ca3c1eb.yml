@@ -1,0 +1,83 @@
+# Production stack for go-webhook-hub, fronted by Caddy for automatic HTTPS on
+# llm-agent.a4anthony.com.
+#
+#   cd deploy
+#   HUB_ADMIN_TOKEN=<strong-token> docker compose -f docker-compose.prod.yml up -d
+#
+# Requirements on the host:
+#   - DNS A record: llm-agent.a4anthony.com -> this host's public IP
+#   - Ports 80 and 443 reachable from the internet (Caddy provisions Let's Encrypt certs)
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hub
+      POSTGRES_PASSWORD: ${HUB_DB_PASSWORD:-hub}
+      POSTGRES_DB: hub
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hub -d hub"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nats:
+    image: nats:2.10-alpine
+    restart: unless-stopped
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - natsdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build:
+      context: ..
+      target: server
+    image: ghcr.io/a4anthony/go-webhook-hub:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    environment:
+      HUB_LISTEN_ADDR: ":8080"
+      HUB_ADMIN_TOKEN: ${HUB_ADMIN_TOKEN:?HUB_ADMIN_TOKEN is required}
+      HUB_DATABASE_URL: "postgres://hub:${HUB_DB_PASSWORD:-hub}@postgres:5432/hub?sslmode=disable"
+      HUB_QUEUE_BACKEND: ${HUB_QUEUE_BACKEND:-nats}
+      HUB_NATS_URL: "nats://nats:4222"
+      HUB_WORKERS: "16"
+      HUB_LOG_LEVEL: "info"
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+
+volumes:
+  pgdata:
+  natsdata:
+  caddydata:
+  caddyconfig:

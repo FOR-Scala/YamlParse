@@ -1,0 +1,173 @@
+name: Remove Sourcery quota notices
+run-name: Sourcery quota cleanup ${{ github.event.comment.id || inputs.comment_id }}
+
+on:
+  issue_comment:
+    types: [created, edited]
+  workflow_dispatch:
+    inputs:
+      comment_id:
+        description: Existing PR comment ID to check with the same quota-only rules
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  remove-quota-notice:
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      github.event.comment.user.login == 'sourcery-ai[bot]' &&
+      github.event.comment.user.type == 'Bot')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    steps:
+      # No checkout: never execute code from the PR with a write token.
+      - name: Delete only a verified quota-only notice
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const { payload } = context;
+            let eventComment;
+            let issueNumber;
+            if (context.eventName === 'workflow_dispatch') {
+              if (context.ref !== 'refs/heads/' + payload.repository?.default_branch) return;
+              const input = payload.inputs?.comment_id;
+              if (typeof input !== 'string' || !/^[1-9]\d*$/.test(input) ||
+                  !Number.isSafeInteger(Number(input))) throw new Error('Invalid comment ID');
+              try {
+                const { data: comment } = await github.rest.issues.getComment({
+                  ...context.repo, comment_id: Number(input),
+                });
+                if (comment.id !== Number(input)) return;
+                const prefix = 'https://api.github.com/repos/' + context.repo.owner +
+                  '/' + context.repo.repo + '/issues/';
+                if (!comment.issue_url?.startsWith(prefix)) return;
+                const number = comment.issue_url.slice(prefix.length);
+                if (!/^[1-9]\d*$/.test(number) || !Number.isSafeInteger(Number(number))) return;
+                const { data: issue } = await github.rest.issues.get({
+                  ...context.repo, issue_number: Number(number),
+                });
+                if (!issue.pull_request) return;
+                eventComment = comment;
+                issueNumber = Number(number);
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                core.info('Comment already absent; nothing to delete.');
+                return;
+              }
+            } else if (context.eventName === 'issue_comment' &&
+                ['created', 'edited'].includes(payload.action) && payload.issue?.pull_request) {
+              eventComment = payload.comment;
+              issueNumber = payload.issue.number;
+            } else return;
+
+            // Require a quota reason. Plan names, counts and time windows can vary
+            // independently of the optional reset, retry and billing sentences.
+            const count = /(?:[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)/.source;
+            const qualifiers = /(?:(?:own|included|free|trial|paid|open[ -]source|OSS|personal|team|daily|weekly|monthly|quarterly|annual|yearly) ){0,4}/.source;
+            const unit = /(?:(?:(?:diff|changed|reviewed) )?(?:lines?|characters?)|(?:code )?reviews?|review credits?|pull requests?)/.source;
+            const period = /(?:today|this (?:day|week|month|quarter|year|billing cycle)|the (?:last|past) \d+ (?:hours?|days?|weeks?|months?|years?))/.source;
+            const limit = /(?:budget|quota|limit|allowance)/.source;
+            const budget = `${qualifiers}(?:(?:code )?review ${limit}|allowance)(?: of ${count} ${unit})?`;
+            const usedAll = `used (?:up )?all (?:${count} (?:of your )?${qualifiers}${unit}|(?:of )?your ${budget})`;
+            const reached = `(?:used(?: up)?|reached|hit|exceeded|exhausted) your ${budget}`;
+            const depleted = `run out of (?:your )?${qualifiers}${unit}`;
+            const exhausted = `your ${budget} (?:is|has been) (?:reached|exceeded|exhausted|used up)`;
+            const quotaUsed = new RegExp(
+              `^(?:you(?:'ve| have) (?:${usedAll}|${reached}|${depleted})|${exhausted})` +
+              `(?: (?:for )?${period})?[.!]?$`, 'i'
+            );
+            const sizeLimit = new RegExp(
+              `^your pull request (?:is larger than|exceeds) the review limit of ${count} ${unit}[.!]?$`, 'i'
+            );
+
+            const day = /(?:0?[1-9]|[12]\d|3[01])/.source;
+            const months = 'January February March April May June July August September October November December'.split(' ');
+            const month = '(?:' + months.flatMap(name => [name, name.slice(0, 3)]).join('|') + ')';
+            const date = String.raw`(?:${day} ${month} \d{4}|${month} ${day},? \d{4}|\d{4}-(?:0[1-9]|1[0-2])-${day})`;
+            const duration = /\d+ (?:weeks?|days?|hours?|minutes?)(?: and \d+ (?:weeks?|days?|hours?|minutes?))?/.source;
+            const when = `(?:(?:on|until|after) ${date}|in ${duration})`;
+            const retry = /(?:wait|try again|request another review)/.source;
+            const reset = new RegExp(
+              `^(?:Reviews (?:will )?resume|Your (?:review )?${limit} (?:resets|will reset)) ${when}[.!]?$`, 'i'
+            );
+            const retryLater = new RegExp(
+              String.raw`^(?:(?:You can|Please) )?${retry} ${when}(?: by commenting \x60@sourcery-ai review\x60)?[.!]?$`, 'i'
+            );
+
+            // Validate the entire offer, including its link label. Never strip arbitrary
+            // Markdown: it could contain findings even when the URL is a billing URL.
+            const planAction = /(?:upgrade|(?:choose|select|pick|view|see|upgrade|switch to)(?: (?:a|your|our|the))?(?: (?:paid|new|available))? plans?)/.source;
+            const offer = new RegExp(
+              `^(?:(?:If you (?:need|want)|For|To get) more ${unit},? )?(?:(?:you can|please) )?` +
+              String.raw`(?:\[${planAction}\]\(([^()\s]+)\)|${planAction})` +
+              `(?: to get (?:a review now|more ${unit}))?(,? or ${retry} ${when})?[.!]?$`, 'i'
+            );
+            const quotaIntent = /^(?:(?:rate|open_source|review|free|daily|weekly|monthly|annual)_){0,3}(?:limit|quota|allowance|budget)_(?:hit|used|reached|exhausted|exceeded)$/;
+            function isPlanOffer(sentence) {
+              const match = offer.exec(sentence);
+              if (!match) return false;
+              const [, url, wait] = match;
+              // A plain plan recommendation needs an explicit retry time.
+              if (!url) return Boolean(wait);
+              const billing = 'https://app.sourcery.ai/dashboard/billing?';
+              if (!url.startsWith(billing) || url.includes('#')) return false;
+              const query = new URL(url).searchParams;
+              const keys = [...query.keys()];
+              return keys.length === new Set(keys).size &&
+                keys.every(key => ['connection', 'owner', 'from_surface', 'intent', 'placement', 'choose_plan'].includes(key)) &&
+                query.get('connection') === 'github' && query.get('owner') === 'MonsterXia' &&
+                query.get('from_surface') === 'github_bot' &&
+                quotaIntent.test(query.get('intent')) &&
+                (!query.has('placement') || query.get('placement') === 'comment') &&
+                (!query.has('choose_plan') || query.get('choose_plan') === '1');
+            }
+
+            function isQuotaBody(body) {
+              const text = body.trim().replace(/\r\n?/g, '\n').split(/\n(?:[ \t]*\n)+/)
+                .map(p => p.trim().replace(/\s+/g, ' ').replace(/’/g, "'")
+                  .replace(/(^| )\*\*([\w ,'-]+)\*\*(?=[ .!,]|$)/g, '$1$2'))
+                .join('\n');
+              const greeting = /^(?:(?:Sorry|Hi|Hello),? )?@MonsterXia[,!:]\s/;
+              if (!greeting.test(text)) return false;
+              const notice = text.replace(greeting, '');
+              const skipped = /^Sourcery (?:didn't|did not|couldn't|could not|was unable to) review this (?:pull request|PR)(?:[.!]\s| because )/i;
+              const [reason, ...details] = notice.replace(skipped, '').split(/\n|(?<=[.!]) /);
+              // A follow-up that mentions reviews cannot qualify an unrelated limit.
+              if (!skipped.test(notice) && !/\breview(?:ed|s)?\b/i.test(reason)) return false;
+              if (!quotaUsed.test(reason) && !sizeLimit.test(reason)) return false;
+              return details.every(sentence => reset.test(sentence) || retryLater.test(sentence) || isPlanOffer(sentence));
+            }
+
+            const issueUrl = 'https://api.github.com/repos/' + context.repo.owner +
+              '/' + context.repo.repo + '/issues/' + issueNumber;
+            function isQuotaNotice(comment) {
+              return comment?.user?.login === 'sourcery-ai[bot]' &&
+                comment.user.type === 'Bot' &&
+                comment.issue_url === issueUrl &&
+                typeof comment.body === 'string' &&
+                isQuotaBody(comment.body);
+            }
+
+            if (!isQuotaNotice(eventComment)) {
+              core.info('Comment does not match quota-only notice; preserved.');
+              return;
+            }
+            const params = { ...context.repo, comment_id: eventComment.id };
+            try {
+              const { data: current } = await github.rest.issues.getComment(params);
+              // Ignore stale events: an edit may have added real review content.
+              if (current.id !== eventComment.id ||
+                  current.body !== eventComment.body || !isQuotaNotice(current)) return;
+              await github.rest.issues.deleteComment(params);
+              core.info('Deleted Sourcery quota notice ' + current.id +
+                ' on PR #' + issueNumber);
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              core.info('Comment already absent; nothing to delete.');
+            }

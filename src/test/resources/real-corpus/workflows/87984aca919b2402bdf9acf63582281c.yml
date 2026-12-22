@@ -1,0 +1,294 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  markdownlint:
+    name: "Docs: markdownlint"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "20.18.0"
+      - run: npm install --no-save markdownlint-cli@0.41.0
+      - run: npx markdownlint-cli "**/*.md" --config .markdownlint.json
+
+  shellcheck:
+    name: "Shell: shellcheck"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
+      - run: git ls-files '*.sh' | xargs -r shellcheck -S warning
+
+  shfmt:
+    name: "Shell: shfmt"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install shfmt (pinned + checksum-verified)
+        run: |
+          curl -fsSL -o shfmt https://github.com/mvdan/sh/releases/download/v3.11.0/shfmt_v3.11.0_linux_amd64
+          echo "1904ec6bac715c1d05cd7f6612eec8f67a625c3749cb327e5bfb4127d09035ff  shfmt" | sha256sum -c -
+          chmod +x shfmt
+      - run: ./shfmt -d -i 2 -ci -sr scripts templates tools
+
+  validate:
+    name: "Repo: structure and metadata"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: bash scripts/list-tools.sh --check
+      - name: TOOLS.md is up to date
+        run: |
+          bash scripts/list-tools.sh
+          git diff --ignore-cr-at-eol --exit-code -- TOOLS.md \
+            || { echo "TOOLS.md is stale: run scripts/list-tools.sh"; exit 1; }
+
+  python:
+    name: "Python: syntax"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.11"
+      - run: git ls-files '*.py' | xargs -r -n1 python3 -m py_compile
+      - name: "ruff check (pinned)"
+        run: |
+          python3 -m pip install --disable-pip-version-check "ruff==0.16.7"
+          # Scoped to tools/wg-manager: the repo-wide check reports 3 pre-existing
+          # warnings in templates/tool-template (EXE001 x2, PLW1510), out of scope.
+          # Empty file list = 0-tools baseline, keep it green (no lint run).
+          git ls-files -z 'tools/wg-manager/*.py' | xargs -0 -r ruff check
+
+  wg-manager-integration:
+    name: "wg-manager: Linux integration"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install WireGuard/nftables runtime
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wireguard-tools nftables iproute2
+      - name: Smoke test, example and self-test
+        run: |
+          python3 tools/wg-manager/tests/test_basic.py
+          python3 tools/wg-manager/examples/basic.py
+          python3 tools/wg-manager/main.py --self-test
+      - name: Installer dry-run (non-root, writes nothing)
+        run: bash tools/wg-manager/install.sh --prefix "$RUNNER_TEMP/wgm-prefix" --apply --yes --dry-run
+      - name: Installer apply/uninstall smoke (pinned disposable container)
+        # install.sh apply requires uid 0 (or --sudo); this job must not use
+        # host sudo, so the atomic build+install+uninstall flow runs as root
+        # inside a pinned, throwaway Ubuntu container.
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" \
+            ubuntu:24.04@sha256:008173c23f95b170204355c12626cb5a965d779a7e1283b09e9cffbb1bf33ca3 \
+            bash -eu -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends python3
+              # Root-run regression: state fixtures are 0600 root-owned, so the
+              # suite must also pass with euid 0 inside this disposable container.
+              python3 /src/tools/wg-manager/tests/test_basic.py
+              bash /src/tools/wg-manager/install.sh --prefix /opt/wgm-prefix --apply --yes
+              /opt/wgm-prefix/bin/wg-manager --version
+              /opt/wgm-prefix/bin/wg-manager --self-test
+              bash /src/tools/wg-manager/install.sh --prefix /opt/wgm-prefix --uninstall --apply --yes
+              test ! -e /opt/wgm-prefix/bin/wg-manager
+            '
+
+  ruby:
+    name: "Ruby: syntax"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: git ls-files '*.rb' | xargs -r -n1 ruby -c
+
+  powershell:
+    name: "PowerShell: syntax"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: |
+          git ls-files -z '*.ps1' | while IFS= read -r -d '' f; do
+            echo "checking $f"
+            FILE="$f" pwsh -NoProfile -NonInteractive -Command '$errs=$null; [void][System.Management.Automation.PSParser]::Tokenize((Get-Content -LiteralPath $env:FILE -Raw), [ref]$errs); if ($errs.Count -gt 0) { $errs | ForEach-Object { Write-Error $_.Message }; exit 1 }'
+          done
+
+  secrets:
+    name: "Security: secret scan"
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  smoke-linux:
+    name: "Smoke: Linux"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: per-language smoke tests + examples (bash/py/rb)
+        run: |
+          shopt -s nullglob
+          dirs=(tools/*/)
+          if [ ${#dirs[@]} -eq 0 ]; then
+            echo "no tools found (OK with 0 tools)"
+            exit 0
+          fi
+          fail=0
+          for d in "${dirs[@]}"; do
+            slug="$(basename "$d")"
+            case "$slug" in _archived|archived) continue;; esac
+            meta="$d/metadata.yaml"
+            compat=""
+            if [ -f "$meta" ]; then
+              compat="$(sed -n 's/^compat:[[:space:]]*//p' "$meta" | tr -d '"'\''')"
+            fi
+            if [ -n "$compat" ] && ! echo "$compat" | grep -Eiq 'all|linux'; then
+              echo "== $slug: skipped on Linux (compat: $compat)"
+              continue
+            fi
+            entry=""
+            for m in sh py ps1 rb; do
+              if [ -f "$d/main.$m" ]; then entry="$m"; break; fi
+            done
+            case "$entry" in
+              sh) runner="bash"; tests="$d/tests/test_basic.sh"; example="$d/examples/basic.sh" ;;
+              py) runner="python3"; tests="$d/tests/test_basic.py"; example="$d/examples/basic.py" ;;
+              rb) runner="ruby"; tests="$d/tests/test_basic.rb"; example="$d/examples/basic.rb" ;;
+              ps1) echo "== $slug: PowerShell tool, covered on windows-latest"; continue ;;
+              *) echo "missing entrypoint: $slug"; fail=1; continue ;;
+            esac
+            echo "== $tests"
+            "$runner" "$tests" || fail=1
+            if [ -f "$example" ]; then
+              echo "== $example"
+              "$runner" "$example" || fail=1
+            fi
+          done
+          exit "$fail"
+
+  smoke-macos:
+    name: "Smoke: macOS"
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: metadata check
+        run: bash scripts/list-tools.sh --check
+      - name: per-language smoke tests + examples (bash/py/rb)
+        run: |
+          shopt -s nullglob
+          dirs=(tools/*/)
+          if [ ${#dirs[@]} -eq 0 ]; then
+            echo "no tools found (OK with 0 tools)"
+            exit 0
+          fi
+          fail=0
+          for d in "${dirs[@]}"; do
+            slug="$(basename "$d")"
+            case "$slug" in _archived|archived) continue;; esac
+            meta="$d/metadata.yaml"
+            compat=""
+            if [ -f "$meta" ]; then
+              compat="$(sed -n 's/^compat:[[:space:]]*//p' "$meta" | tr -d '"'\''')"
+            fi
+            if [ -n "$compat" ] && ! echo "$compat" | grep -Eiq 'all|macos|darwin'; then
+              echo "== $slug: skipped on macOS (compat: $compat)"
+              continue
+            fi
+            entry=""
+            for m in sh py ps1 rb; do
+              if [ -f "$d/main.$m" ]; then entry="$m"; break; fi
+            done
+            case "$entry" in
+              sh) runner="bash"; tests="$d/tests/test_basic.sh"; example="$d/examples/basic.sh" ;;
+              py) runner="python3"; tests="$d/tests/test_basic.py"; example="$d/examples/basic.py" ;;
+              rb) runner="ruby"; tests="$d/tests/test_basic.rb"; example="$d/examples/basic.rb" ;;
+              ps1) echo "== $slug: PowerShell tool, covered on windows-latest"; continue ;;
+              *) echo "missing entrypoint: $slug"; fail=1; continue ;;
+            esac
+            echo "== $tests"
+            "$runner" "$tests" || fail=1
+            if [ -f "$example" ]; then
+              echo "== $example"
+              "$runner" "$example" || fail=1
+            fi
+          done
+          exit "$fail"
+
+  smoke-windows:
+    name: "Smoke: Windows"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: metadata check (PowerShell twin)
+        shell: pwsh
+        run: pwsh scripts/list-tools.ps1 --check
+      - name: TOOLS.md is up to date (PowerShell twin)
+        shell: pwsh
+        run: |
+          pwsh scripts/list-tools.ps1
+          git diff --ignore-cr-at-eol --exit-code -- TOOLS.md
+          if ($LASTEXITCODE -ne 0) { Write-Error 'TOOLS.md is stale: run scripts/list-tools.ps1'; exit 1 }
+      - name: per-language smoke tests + examples (ps1/py/rb)
+        shell: pwsh
+        run: |
+          $fail = 0
+          $dirs = Get-ChildItem -Directory -LiteralPath tools -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne '_archived' -and $_.Name -ne 'archived' }
+          if (-not $dirs) { Write-Host 'no tools found (OK with 0 tools)'; exit 0 }
+          foreach ($d in $dirs) {
+            $meta = Join-Path $d.FullName 'metadata.yaml'
+            $compat = ''
+            if (Test-Path -LiteralPath $meta) {
+              $pattern = '^compat:\s*(.*)$'
+              foreach ($line in (Get-Content -LiteralPath $meta)) {
+                if ($line -match $pattern) { $compat = $matches[1].Trim().Trim('"').Trim("'"); break }
+              }
+            }
+            if ($compat -and ($compat -notmatch '(?i)all|windows')) {
+              Write-Host "== $($d.Name): skipped on Windows (compat: $compat)"
+              continue
+            }
+            $runner = $null; $ext = $null
+            if (Test-Path -LiteralPath (Join-Path $d.FullName 'main.ps1')) { $runner = 'pwsh'; $ext = 'ps1' }
+            elseif (Test-Path -LiteralPath (Join-Path $d.FullName 'main.py')) { $runner = 'python'; $ext = 'py' }
+            elseif (Test-Path -LiteralPath (Join-Path $d.FullName 'main.rb')) { $runner = 'ruby'; $ext = 'rb' }
+            else {
+              if (Test-Path -LiteralPath (Join-Path $d.FullName 'main.sh')) {
+                Write-Host "== $($d.Name): bash tool, covered on ubuntu-24.04"
+              } else {
+                Write-Error "missing entrypoint: $($d.Name)"; $fail = 1
+              }
+              continue
+            }
+            $tests = Join-Path $d.FullName "tests/test_basic.$ext"
+            $example = Join-Path $d.FullName "examples/basic.$ext"
+            Write-Host "== $tests"
+            if ($runner -eq 'pwsh') { & pwsh -NoProfile -NonInteractive -File $tests }
+            else { & $runner $tests }
+            if ($LASTEXITCODE -ne 0) { $fail = 1 }
+            if (Test-Path -LiteralPath $example) {
+              Write-Host "== $example"
+              if ($runner -eq 'pwsh') { & pwsh -NoProfile -NonInteractive -File $example }
+              else { & $runner $example }
+              if ($LASTEXITCODE -ne 0) { $fail = 1 }
+            }
+          }
+          if ($fail -ne 0) { exit 1 } else { exit 0 }

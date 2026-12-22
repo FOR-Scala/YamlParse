@@ -1,0 +1,88 @@
+# Service tiles. href = the browser-facing Tailscale Serve URL.
+# ping = checked server-side by Homepage itself; the other stacks publish
+# on the host's localhost, so pings go via host.docker.internal (wired in
+# compose.yaml). No widget API keys yet on purpose: ping-only for now,
+# service widgets (Uptime Kuma, Portainer, ...) are a separate step that
+# needs a secret file for the API keys.
+- Observability:
+    - Grafana:
+        href: https://grafana.example-tailnet.ts.net
+        description: Dashboards / alerting (source of truth)
+        icon: grafana
+        ping: http://host.docker.internal:3002
+    - VictoriaMetrics:
+        href: https://victoriametrics.example-tailnet.ts.net
+        description: Metrics
+        icon: mdi-chart-line
+        ping: http://host.docker.internal:8428
+    - VictoriaLogs:
+        href: https://victorialogs.example-tailnet.ts.net
+        description: Logs
+        icon: mdi-text-box-search-outline
+        ping: http://host.docker.internal:9428
+    - VictoriaTraces:
+        href: https://victoriatraces.example-tailnet.ts.net
+        description: Traces
+        icon: mdi-transit-connection-variant
+        ping: http://host.docker.internal:10428
+    - Pyroscope:
+        href: https://pyroscope.example-tailnet.ts.net
+        description: Continuous profiling
+        icon: mdi-fire
+        ping: http://host.docker.internal:4040
+    - Alloy:
+        href: https://alloy.example-tailnet.ts.net
+        description: Collector UI
+        icon: mdi-vector-link
+        ping: http://host.docker.internal:12345
+- Core:
+    - Gitea:
+        href: https://gitea.example-tailnet.ts.net
+        description: Git hosting (dotfiles origin mirror)
+        icon: gitea
+        ping: http://host.docker.internal:3003
+    - Portainer:
+        href: https://portainer.example-tailnet.ts.net
+        description: Container management (self-signed HTTPS upstream; no ping)
+        icon: portainer
+    - Uptime Kuma:
+        href: https://uptime-kuma.example-tailnet.ts.net
+        description: Uptime monitoring
+        icon: uptime-kuma
+        ping: http://host.docker.internal:3004
+- Automation:
+    - Hermes:
+        href: http://hermes-agent.example-tailnet.ts.net:9119
+        description: Agent dashboard (own tailnet node, no ping from here)
+        icon: mdi-robot-outline
+    - n8n:
+        href: https://n8n.example-tailnet.ts.net
+        description: KNOWN ISSUE crash-looping (Postgres user env) - tile shows down until fixed
+        icon: n8n
+        ping: http://host.docker.internal:5678
+- Archive & Game:
+    - Archive Team Warrior:
+        href: https://archiveteam-warrior.example-tailnet.ts.net
+        description: Warrior Web UI (egress pool #1, 10 Mbps cap)
+        icon: mdi-archive-outline
+        ping: http://host.docker.internal:8001
+    - Minecraft Map:
+        href: https://minecraft-map.example-tailnet.ts.net
+        description: World map (game port 25565 is public, not a web tile)
+        icon: minecraft
+        ping: http://host.docker.internal:8100
+# Prepared bundles only (vaultwarden / authentik / authelia): not deployed,
+# so no ping -- the links start working when those stacks are deployed.
+- Identity (prepared, not deployed):
+    - Vaultwarden:
+        href: https://vaultwarden.example-tailnet.ts.net
+        description: Password manager - prepared only
+        icon: vaultwarden
+    - Authelia:
+        href: https://authelia.example-tailnet.ts.net
+        description: IdP / forward-auth - prepared only
+        icon: authelia
+    - authentik:
+        href: https://authentik.example-tailnet.ts.net
+        description: IdP (heavy candidate) - prepared only
+        icon: authentik

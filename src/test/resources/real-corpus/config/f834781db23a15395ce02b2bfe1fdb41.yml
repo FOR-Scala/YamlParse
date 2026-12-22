@@ -1,0 +1,54 @@
+# Site settings
+title: Daye's blog
+description: 'iOS/Swift'
+url: 'https://dy-yb.github.io'
+baseurl: '/'
+timezone: Asia/Seoul
+google_analytics: 'G-XPJ1VZCB4D'
+# category_list: [ iOS, Github, etc ]
+# disqus_shortname: 'your-disqus-name'
+# disable_landing_page: true
+
+author:
+  name: 'Daye Yoon'
+  email: daye.elin.yoon@gmail.com
+  twitter_username:
+  facebook_username:
+  github_username: dy-yb
+  linkedin_username:
+
+defaults:
+  -
+    scope:
+      path: ''
+      type: 'posts'
+    values:
+        layout: 'post'
+
+# Build settings
+destination: _site
+paginate: 10
+permalink: /:year/:title/
+markdown: kramdown
+highlighter: rouge
+
+sass:
+    sass_dir: _sass
+    style: compressed
+
+kramdown:
+  # use Github Flavored Markdown
+  input: GFM
+  # do not replace newlines by <br>s
+  hard_wrap: false
+  
+plugins: ['jekyll-paginate', 'jekyll-sitemap', 'jekyll-feed']
+exclude: ['tmp/', 'vendor/', 'node_modules/', 'README.md', 'Gemfile', 'Gemfile.lock', 'screenshot.png']
+tipue_search:
+  include:
+    pages: false
+    collections: []
+  exclude:
+    files: [search.html, index.html, tags.html]
+    categories: []
+    tags: []

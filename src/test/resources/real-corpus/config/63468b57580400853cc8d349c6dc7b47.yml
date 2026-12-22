@@ -1,0 +1,129 @@
+data:
+  add_bias_validation: False
+  in_ds_hla: True
+  path: data/all_data/
+  rmv_hla: 1
+  hla_files:
+    - CAPTAn_training_data_fold_2_seqlen_geq9.csv
+    - CAPTAn_training_data_fold_3_seqlen_geq9.csv
+    - CAPTAn_training_data_fold_4_seqlen_geq9.csv
+    # - VQuick_test_dataset.csv
+    # - broad_march2025_ptm_all_data_fld1.csv 
+    # - broad_march2025_ptm_all_data_fld1_ver29jun.csv
+    # - broad_march2025_ptm_all_data_fld2_ver29jun.csv
+  valid_files:
+    # - small_captan.csv
+    - CAPTAn_training_data_fold_0_seqlen_geq9.csv
+  test_files:
+    # - small_captan.csv
+    - CAPTAn_training_data_fold_0_seqlen_geq9.csv
+    # - VQuick_test_dataset.csv
+  ma_files: []
+model_config:
+  use_ema: True
+  b_aff_out_head: True
+  input_type: chemdescr_windowed_ptm
+  replace_ptm_file: ptm2proteinogenic.pkl
+  # inp_feat_file: aa2discretized_feats_kmeans_44ptms_modif_citr.pkl
+  # inp_feat_file: aa2discretized_feats_kmeans_44ptms_modif_citr_crcted.pkl
+  inp_feat_file: some_name_nc7_ncomps20.pkl
+  additional_non_prtng: 'mcbJB=@?><:'
+  # model_type: unified_allele_transformer_cnn
+  # model_type: MLPModel
+  model_type: MLPModelEfficient
+  model_dim: 64
+  static_hla_embeddings: True
+  allele_encoding:
+    - mhc_embeddings_netMHCpan.pkl
+  separate_hla: False
+  account_feature_dist: True
+  discr_f_drop: 0
+  use_drop_on_test: True
+  attention_type: rotary
+  num_layer: 10
+  hidden_layers: [120]
+  cnn_conv_mer_extractor: True
+train_params:
+  test_batch_size: 64 
+  batch_size: 64
+  epochs: 300
+  iterations: 50000 
+  lr: 1e-3
+  early_stopping_metrics:
+    ba_loss: 0
+    auroc: 1 
+    auroc_deconv: 0
+run_name: some_tests
+featurizer_params:
+  window_len: 1
+  discretized_chemdescr: True
+  continuous_discretization: True
+  std_mult_fact: 1.0
+  discretized_chemdescr_output: True
+save_predictions: True
+all_alleles: True
+tests:
+  - normal
+  # - normal&ptm_thresh50
+  # - broad_ptms
+  # - ptm_thresh50
+  # - ptm_thresh500
+  # - ukn_allele
+# load_model:
+#   - ba_chd_mdl_flds0123.pt
+# mc_dropout: True
+# no_test_mc_samples: 20
+# load_model: chd_discr_ohMHC_convmdl_flds0123.pt
+# fine_tune: True
+# load_model: generator_all_alleles_oh_Argen_2nd.pt
+# load_model: test_w_rotary_convOut.pt
+# get_descriptors
+# load_model: oh_gen_nocores.pt
+# load_model: chemdescr_d_discr_wba_wbroad_04ipdrp_woKacen_HLA2only_netMHCPandata_deconvtest.pt
+# load_model: chemdescr_d_discr_wba_wbroad_04ipdrp.pt
+#
+# load_model: chd_discr_ohMHC_convmdl_fixed.pt 
+# load_model: chd_discr_ohMHC_convmdl_fixed_aug8_14_16.pt
+# load_model: chemdescr_d_discr_wba_wbroad_04ipdrp_woKacen_HLA2only_newdata_deconvtest.pt
+# get_loss_of_f:
+#   compute_on: test
+#   desired_hla: all
+#   type: HLA1
+#   # exclude_type: B
+#   ptm_modifications:
+#     - Mcb
+#     - Pox
+#     - Citr
+
+# test_experiment:
+#   name: "Wolfgang Faigle et al. WM"
+#   link: https://www.ncbi.nlm.nih.gov/pmc/articles/PMC6467957/#SM6
+#   restrict_hla: 2
+#   only_MS: False
+#   len_ge: 12
+#   desired_hla: 'all'
+  # len_le: 10
+
+
+# test_experiment:
+#   name: "normal_test"
+#   link: "local"
+#   restrict_hla: 2
+#   file: "data/all_data/SA_BA_fold0.csv"
+
+
+# test_experiment:
+#   name: A Molecular Analysis of the Shared Epitope Hypothesis
+#   link: "A Molecular Analysis of the Shared Epitope Hypothesis"
+#   restrict_hla: 2
+
+
+
+# test_experiment:
+#   name: "Mukherjee et al."
+#   link: https://pubs.acs.org/doi/10.1021/acschemneuro.1c00474
+
+# test_experiment:
+#  name: "Test_length_bias"
+#  link: https://pubs.acs.org/doi/10.1021/acschemneuro.1c00474
+#  lengths: [9,14]

@@ -1,0 +1,79 @@
+# Quick referee check: grain-size dependence at representative low-T and high-T points.
+#
+# Goal:
+# - Test whether the calibrated efficiency/rate is materially sensitive to grain size
+#   over a modest coronene-like small-grain range.
+# - Keep the campaign cheap enough to run on a workstation or JupyterHub quickly.
+#
+# Suggested run:
+#   python run_sweep.py configs/config_astro_grain_size_check.yaml
+#   python plot_referee_quick_checks.py --grain-input results/astro_grain_size_check.csv
+
+output_filename: results/astro_grain_size_check.csv
+raw_runs_output: results/astro_grain_size_check_raw.csv
+
+max_time_s: 3.154e13
+max_steps: 1500000
+burnin_arrivals: 5000
+measure_arrivals: 20000
+
+ensemble_runs: 30
+min_ensemble_runs: 30
+save_raw_runs: false
+rng_seed: 5000
+
+arrival_rate_mode: gas_kinetic
+
+initial_h_count: 0
+initial_h_coverage: 0.0
+
+use_3d_lattice: true
+porosity_fraction: 0.2
+grain_radius_um: 0.005
+site_area_angstroms_sq: 25
+
+gas_temperature_k: 100.0
+sticking_probability: 0.5
+sticking_temp_model: constant
+beam_dissociation_fraction: 1.0
+
+chemisorption_fraction: 0.40
+surface_defect_fraction: 0.15
+E_phys_mean_meV: 45.0
+heterogeneity_E_bind_sigma_meV: 5.0
+E_chem_mean_eV: 1.75
+heterogeneity_E_chem_sigma_eV: 0.25
+
+er_cross_section_cm2: 1.1e-15
+er_reaction_probability: 0.9
+
+enable_LH: true
+enable_diffusion: true
+diffusion_mode: rate_only
+diffusion_rate_cap_s: 200.0
+lh_formation_mode: diffusion_limited
+lh_exclude_chemisorption: false
+enable_chemisorption_diffusion: false
+
+enable_h2_blocking: true
+E_h2_bind_eV: 0.051
+h2_desorption_prefactor_s: 1.0e12
+h2_stick_transition_K: 20.0
+h2_stick_prob_lowT: 0.45
+sticking_blocking_strength: 1.0
+er_blocking_strength: 1.0
+h2_beam_stick_probability: 1.0
+
+uv_pulse_enabled: true
+uv_flux_factor: 0.0
+
+enable_grain_cache: true
+grain_cache_dir: grain_cache
+
+use_mrn: false
+
+parameter_sweeps:
+  surface_temperature_k: [20.0, 150.0]
+  h_gas_density_cm3: [1000.0]
+  uv_flux_factor: [0.0]
+  grain_radius_um: [0.002, 0.005, 0.01]

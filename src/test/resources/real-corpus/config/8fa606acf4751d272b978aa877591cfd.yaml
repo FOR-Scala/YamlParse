@@ -1,0 +1,54 @@
+# imap-semantic-proxy configuration.
+# Copy to config/config.yaml and adjust. config/config.yaml is git-ignored.
+
+listen:
+  host: "0.0.0.0"   # "*" for every interface, IPv4 and IPv6
+  port: 993
+  tls:
+    # PEM certificate chain and private key for client-facing TLS.
+    # Leave both empty to listen in plain text (testing only).
+    cert: "/etc/letsencrypt/live/example.com/fullchain.pem"
+    key:  "/etc/letsencrypt/live/example.com/privkey.pem"
+    # false (default): implicit TLS from the first byte (port 993).
+    # true: listen in plain text and require clients to upgrade with STARTTLS (port 143).
+    starttls: false
+    # Optional: a folder of "<server name>.pem" files (certificate chain and key in one file).
+    # Clients that ask for that name with SNI get that certificate, as with Dovecot's
+    # local_name blocks; all others get cert/key above.
+    # sni_dir: "/etc/imap-semantic-proxy/tls/sni"
+    # Send SIGHUP to the process to reload the certificates (and the folder) without
+    # dropping connections.
+
+upstream:
+  host: "127.0.0.1"
+  port: 10143   # Dovecot after moving it off 993
+  tls: false          # implicit TLS to upstream; not needed on loopback
+  tls_verify: true    # verify the upstream certificate when tls is true
+  # ca_file: "/etc/ssl/certs/dovecot-ca.pem"
+  # server_hostname: "mail.example.com"
+  # Send Dovecot each client's address (IMAP ID x-originating-ip) so its logs, auth
+  # penalties and fail2ban see the client instead of 127.0.0.1. Requires
+  # login_trusted_networks = 127.0.0.1 in Dovecot.
+  forward_client_ip: false
+
+semantic:
+  url: "http://127.0.0.1:8095"
+  token: "changeme"
+  timeout_s: 5.0
+  limit: 50       # maximum results requested per search
+  enabled: true   # set to false for a pure transparent proxy
+
+proxy:
+  connection_timeout_s: 30
+  idle_timeout_s: 1800
+  max_connections: 500
+
+# HTTP endpoint for health checks (GET /health) and Prometheus metrics (GET /metrics).
+# It has no authentication: keep it on loopback.
+monitoring:
+  enabled: true
+  host: "127.0.0.1"
+  port: 8097   # the semantic API uses 8095 and the embedder 8096
+
+log_level: "INFO"
+log_format: "text"   # "json": one JSON object per line, with structured fields

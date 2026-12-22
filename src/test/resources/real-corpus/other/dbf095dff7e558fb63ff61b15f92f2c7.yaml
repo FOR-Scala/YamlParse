@@ -1,0 +1,121 @@
+# Narrow reviewed exceptions for Debian 13 image findings.
+# reviewed: 2026-09-15
+# review-by: 2026-09-28
+# Every rule includes the vendor fix state so it stops matching when a fix appears.
+# Fixed glibc, Perl, gzip and SQLite findings were removed on 2026-09-14;
+# the runtime snapshot now installs their vendor fixes. See security/README.md.
+ignore:
+  - vulnerability: CVE-2026-82560
+    namespace: debian:distro:debian:13
+    fix-state: not-fixed
+    reason: >-
+      Pod::Text is absent from the qualified images; both image contracts enforce
+      module absence. Custom Perl modules require reassessment. See security/README.md.
+    package:
+      name: perl-base
+      version: 5.40.1-6+deb13u1
+      type: deb
+  # Temporary applicability assessment; guard expires on 2026-09-29.
+  - vulnerability: CVE-2026-19499
+    namespace: debian:distro:debian:13
+    fix-state: wont-fix
+    reason: >-
+      Temporary reviewed exception for the shipped binaries, which do not import
+      strfmon/strfmon_l; custom native code requires reassessment. See security/README.md.
+    package:
+      name: libc6
+      version: 2.41-12+deb13u4
+      type: deb
+  - vulnerability: CVE-2026-19499
+    namespace: debian:distro:debian:13
+    fix-state: wont-fix
+    reason: >-
+      Temporary reviewed exception for the shipped binaries, which do not import
+      strfmon/strfmon_l; custom native code requires reassessment. See security/README.md.
+    package:
+      name: libc-bin
+      version: 2.41-12+deb13u4
+      type: deb
+  - vulnerability: CVE-2026-9538
+    fix-state: wont-fix
+    package:
+      name: perl-base
+  - vulnerability: CVE-2025-69720
+    fix-state: wont-fix
+    package:
+      name: libtinfo6
+  - vulnerability: CVE-2025-69720
+    fix-state: wont-fix
+    package:
+      name: ncurses-base
+  - vulnerability: CVE-2025-69720
+    fix-state: wont-fix
+    package:
+      name: ncurses-bin
+  - vulnerability: CVE-2026-5435
+    fix-state: wont-fix
+    package:
+      name: libc-bin
+  - vulnerability: CVE-2026-5435
+    fix-state: wont-fix
+    package:
+      name: libc6
+  - vulnerability: CVE-2026-54369
+    fix-state: wont-fix
+    package:
+      name: libacl1
+  - vulnerability: CVE-2026-54370
+    fix-state: wont-fix
+    package:
+      name: libacl1
+
+  # Reviewed 2026-09-04; deployment conditions and sources: security/README.md.
+  # Closed package-name lists avoid exempting other source-package derivatives.
+  - vulnerability: CVE-2026-76642
+    namespace: debian:distro:debian:13
+    fix-state: wont-fix
+    reason: >-
+      Qualified images exclude privileged mount operations and SUID/SGID tools;
+      see security/README.md for the operational limits.
+    package:
+      name: "^(bsdutils|libblkid1|liblastlog2-2|libmount1|libsmartcols1|libuuid1|login|mount|util-linux)$"
+      type: deb
+  - vulnerability: CVE-2026-78408
+    namespace: debian:distro:debian:13
+    fix-state: wont-fix
+    reason: >-
+      Scope excludes privileged operator nsenter --join-cgroup and inherited
+      root-opened cgroup descriptors; UID/capability controls alone do not prevent
+      this scenario. See security/README.md.
+    package:
+      name: "^(bsdutils|libblkid1|liblastlog2-2|libmount1|libsmartcols1|libuuid1|login|mount|util-linux)$"
+      type: deb
+  - vulnerability: CVE-2026-78409
+    namespace: debian:distro:debian:13
+    fix-state: wont-fix
+    reason: >-
+      Qualified images exclude privileged mount operations and SUID/SGID tools;
+      see security/README.md for the operational limits.
+    package:
+      name: "^(bsdutils|libblkid1|liblastlog2-2|libmount1|libsmartcols1|libuuid1|login|mount|util-linux)$"
+      type: deb
+  - vulnerability: CVE-2026-78410
+    namespace: debian:distro:debian:13
+    fix-state: wont-fix
+    reason: >-
+      Qualified images exclude privileged mount operations and SUID/SGID tools;
+      see security/README.md for the operational limits.
+    package:
+      name: "^(bsdutils|libblkid1|liblastlog2-2|libmount1|libsmartcols1|libuuid1|login|mount|util-linux)$"
+      type: deb
+  - vulnerability: CVE-2026-85091
+    namespace: debian:distro:debian:13
+    fix-state: not-fixed
+    reason: >-
+      Authenticated Debian 1.3.1 source lacks the later gz_vacate path named in
+      the advisory; exact-version assessment and unresolved vendor status are
+      documented in security/README.md.
+    package:
+      name: zlib1g
+      version: 1:1.3.dfsg+really1.3.1-1+b1
+      type: deb

@@ -1,0 +1,272 @@
+name: Android CI
+
+# Runs on GitHub's hosted runners, which have normal internet access to
+# dl.google.com/maven.google.com. This workflow is the actual build/test gate
+# for the project. Pushing a tag vMAJOR.MINOR.PATCH, or running it by hand with a
+# release version, also publishes the signed release APK as a GitHub release
+# (internal-docs/RELEASING.md "Publishing a release").
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: Publish a GitHub release with this version, e.g. 0.2.0 (tag v0.2.0 is created). Blank = build only.
+        default: ''
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # only used by the release-only "Publish GitHub release" step
+    steps:
+      - uses: actions/checkout@v4
+
+      # Every CI build gets a higher versionCode than the last, so any of them installs as
+      # an update (app/build.gradle.kts reads GENNED_VERSION_CODE). Release tags run in this
+      # same workflow, so they share its run counter. A release also sets versionName.
+      - name: Version
+        env:
+          INPUT_VERSION: ${{ inputs.release_version }}
+        run: |
+          echo "GENNED_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          VERSION=""
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          elif [ -n "$INPUT_VERSION" ]; then
+            VERSION="${INPUT_VERSION#v}"
+          fi
+          if [ -n "$VERSION" ]; then
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Release version '$VERSION' must look like 1.2.3"
+              exit 1
+            fi
+            echo "GENNED_VERSION_NAME=$VERSION" >> "$GITHUB_ENV"
+            echo "GENNED_RELEASE_TAG=v$VERSION" >> "$GITHUB_ENV"
+            echo "Publishing release v$VERSION (versionCode $((1000 + GITHUB_RUN_NUMBER)))"
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Not android-actions/setup-android@v3: it unconditionally runs
+      # `sdkmanager tools`, and Google has fully removed that legacy package
+      # from the SDK repository, so the action now crashes on every runner
+      # before any Gradle step gets to run. Search for a preinstalled SDK
+      # first (an earlier crash trace showed one at
+      # /usr/local/lib/android/sdk on this runner image, but that path isn't
+      # guaranteed and $ANDROID_HOME wasn't set for this step), falling back
+      # to downloading cmdline-tools directly so this doesn't depend on
+      # unstated runner-image internals either way.
+      - name: Set up Android SDK
+        run: |
+          : "${ANDROID_SDK_ROOT:=${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$(find "$ANDROID_SDK_ROOT" -maxdepth 4 -path '*/cmdline-tools/*/bin/sdkmanager' 2>/dev/null | sort -V | tail -1)"
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "No cmdline-tools found under $ANDROID_SDK_ROOT - downloading them"
+            mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+            curl -fsSLo /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_SDK_ROOT/cmdline-tools"
+            mv "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+            SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          echo "Using sdkmanager at $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;35.0.0"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Lint
+        run: ./gradlew lint --stacktrace
+
+      # Robolectric downloads its Android runtime jars from Maven Central while the tests
+      # run; when that download fails, every Robolectric test fails before its body runs.
+      # Keep them between runs so a run downloads them only on a cache miss.
+      - name: Cache Robolectric's Android jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
+
+      - name: Unit tests (domain + app)
+        run: ./gradlew testDebugUnitTest :domain:test --stacktrace
+
+      # Pictures of the main screens, rendered by ScreenshotTest during the unit tests.
+      - name: Upload screen pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: app/build/screens/
+          if-no-files-found: warn
+
+      - name: Assemble debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      # The app works offline by design (internal-docs/PRIVACY.md). Libraries can add
+      # permissions through manifest merging; fail if any network or biometric one appears.
+      - name: No network permissions in the APK
+        run: |
+          perms="$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions app/build/outputs/apk/debug/app-universal-debug.apk)"
+          echo "$perms"
+          if echo "$perms" | grep -E 'android.permission.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|USE_BIOMETRIC|USE_FINGERPRINT)'; then
+            echo "::error::Unexpected permission in the merged manifest"
+            exit 1
+          fi
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: genned-debug-apk
+          path: app/build/outputs/apk/debug/app-universal-debug.apk
+
+      # The Room schema is generated by the build (ksp room.schemaLocation). Once it's
+      # committed, any schema change without a version bump + migration fails here.
+      - name: Room schema is committed and unchanged
+        run: |
+          if git ls-files --error-unmatch app/schemas >/dev/null 2>&1; then
+            git status --porcelain app/schemas
+            # Print any new or changed schema file in full, so it can be committed as generated.
+            git status --porcelain app/schemas | awk '{print $2}' | while read -r f; do
+              echo "== BEGIN $f"; cat "$f"; echo; echo "== END $f"
+            done
+            git diff --exit-code app/schemas
+            test -z "$(git status --porcelain app/schemas)"
+          else
+            echo "::warning::app/schemas is not committed yet; uploading the generated schema as an artifact."
+            find app/schemas -name '*.json' -print -exec cat {} \;
+          fi
+
+      - name: Upload Room schema
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-schema
+          path: app/schemas/
+
+      # Release builds use a private upload key that is never committed. It comes from
+      # repository secrets (internal-docs/RELEASING.md "Release builds"); without them the release build is
+      # still produced, unsigned, so R8 and resource shrinking are exercised on every push.
+      - name: Prepare upload key (if configured)
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$UPLOAD_KEYSTORE_BASE64" ]; then
+            echo "$UPLOAD_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+            echo "GENNED_UPLOAD_STORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+            echo "Release builds will be signed with the upload key."
+          else
+            echo "No UPLOAD_KEYSTORE_BASE64 secret: release builds stay unsigned."
+          fi
+
+      - name: Release build (lint, R8, resource shrinking)
+        env:
+          GENNED_UPLOAD_STORE_PASSWORD: ${{ secrets.UPLOAD_STORE_PASSWORD }}
+          GENNED_UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
+          GENNED_UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
+        # Two invocations: per-CPU APK splits are off whenever a bundle task is requested.
+        run: |
+          ./gradlew lintRelease assembleRelease --stacktrace
+          ./gradlew bundleRelease --stacktrace
+          echo "Release sizes:"; ls -l app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab | awk '{printf "  %7.1f MB  %s\n", $5/1e6, $9}'
+
+      - name: Remove upload key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks"
+
+      - name: Upload release build
+        uses: actions/upload-artifact@v4
+        with:
+          name: genned-release
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+            app/build/outputs/mapping/release/mapping.txt
+
+      # Release builds only: publish the signed APKs (what people install) and their checksums:
+      # the universal APK plus one per CPU type (app/build.gradle.kts "splits").
+      # The AAB and mapping.txt stay in the genned-release artifact above. For a manual run
+      # the release creates its tag on the commit that was built.
+      - name: Publish GitHub release
+        if: env.GENNED_RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OUT=app/build/outputs/apk/release
+          APK=$OUT/app-universal-release.apk
+          if [ ! -f "$APK" ]; then
+            echo "::error::No signed release APK. Releases need the upload-key secrets (internal-docs/RELEASING.md \"Release builds\")."
+            exit 1
+          fi
+          APKSIGNER="$(ls "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
+          CERT_SHA256="$(grep -m1 'certificate SHA-256 digest' "$RUNNER_TEMP/certs.txt" | sed 's/.*digest: //')"
+          NAME="genned-$GENNED_VERSION_NAME.apk"
+          mkdir -p dist
+          cp "$APK" "dist/$NAME"
+          SIZES="- $NAME (all phones): $(( $(stat -c %s "$APK") / 1000000 )) MB"
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            SPLIT="$OUT/app-$abi-release.apk"
+            [ -f "$SPLIT" ] || { echo "::error::Missing $SPLIT"; exit 1; }
+            # Every APK must carry the same signing certificate as the universal one.
+            "$APKSIGNER" verify --print-certs "$SPLIT" | grep -q "certificate SHA-256 digest: $CERT_SHA256" \
+              || { echo "::error::$SPLIT is not signed with $CERT_SHA256"; exit 1; }
+            cp "$SPLIT" "dist/genned-$GENNED_VERSION_NAME-$abi.apk"
+            SIZES="$SIZES
+          - genned-$GENNED_VERSION_NAME-$abi.apk: $(( $(stat -c %s "$SPLIT") / 1000000 )) MB"
+          done
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          # Optional per-version notes: release-notes/<version>.md becomes the "What's new" section.
+          WHATS_NEW=""
+          if [ -f "release-notes/$GENNED_VERSION_NAME.md" ]; then
+            WHATS_NEW="$(printf '## What'"'"'s new\n\n'; cat "release-notes/$GENNED_VERSION_NAME.md")"
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Genned $GENNED_VERSION_NAME: checks on your phone whether an image or video (Reels, Shorts) is likely AI-generated. Android 8.0 or newer.
+
+          > This is an estimate, not proof. See "Known accuracy limitations" in the README.
+
+          $WHATS_NEW
+
+          ## Install
+          1. On your phone, download one APK below and open it. Nearly every phone sold in the last several years takes **genned-$GENNED_VERSION_NAME-arm64-v8a.apk**, the smallest download. If you're not sure, take **$NAME**, which works on every phone. Any of them installs over any earlier Genned.
+          $SIZES
+          2. Android asks you to allow installs from your browser or Files app ("Install unknown apps"). Allow it for that app, then tap Install.
+          3. If you installed a test build signed with a different key, uninstall it first: Android only updates an app with one signed by the same key.
+
+          ## Updates
+          Genned has no internet permission, so it can't check for updates itself. To hear about new versions, use Watch → Custom → Releases on the repository. Install a newer APK over the old one; your history is kept.
+
+          ## Verify (optional)
+          - APK SHA-256s: in SHA256SUMS.txt.
+          - Signing certificate SHA-256: \`$CERT_SHA256\`. Every Genned release is signed with this certificate.
+
+          ## Privacy
+          Everything is analyzed on your phone. Images, videos and screen captures are never uploaded. There are no accounts, ads or analytics, and the app has no internet permission. Full policy: https://github.com/as791/genned/blob/main/PRIVACY.md
+
+          Build: versionCode $GENNED_VERSION_CODE, commit $GITHUB_SHA.
+          EOF
+          gh release create "$GENNED_RELEASE_TAG" dist/* --target "$GITHUB_SHA" \
+            --title "Genned $GENNED_VERSION_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            app/build/reports/tests
+            domain/build/reports/tests
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-release.html

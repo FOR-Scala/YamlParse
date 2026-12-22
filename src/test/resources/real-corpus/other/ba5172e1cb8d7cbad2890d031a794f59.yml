@@ -1,0 +1,31 @@
+name: Set up the build tools
+description: Compilers, Ninja, ccache and the Python test tools for the runner's system.
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build ccache clang-19 clang-tidy-19 libclang-rt-19-dev
+        sudo ln -sf /usr/bin/clang-tidy-19 /usr/local/bin/clang-tidy
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: brew install ninja ccache
+    # The image's ccache 4.9 does not know the options cl is given here. The ARM64 image has none.
+    - if: runner.os == 'Windows' && runner.arch == 'X64'
+      shell: bash
+      env:
+        NAME: ccache-4.14.4-windows-x86_64
+        SHA256: e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSLO "https://github.com/ccache/ccache/releases/download/v4.14.4/$NAME.zip"
+        echo "$SHA256 *$NAME.zip" | sha256sum -c -
+        7z x "$NAME.zip" > /dev/null # Git Bash has no unzip
+        echo "$RUNNER_TEMP\\$NAME" >> "$GITHUB_PATH"
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - shell: bash
+      run: python -m pip install pytest==9.1.1 meson ${{ runner.os == 'Windows' && 'ninja' || '' }}

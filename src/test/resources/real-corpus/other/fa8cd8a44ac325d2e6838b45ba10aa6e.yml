@@ -1,0 +1,179 @@
+---
+# Build out entire environment
+- name: Apply Common Configuration to all Appliances
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Role ibm.isam.base.first_steps
+      ansible.builtin.import_role:
+        name: ibm.isam.base.first_steps
+      tags: [first, steps]
+    - name: Role ibm.isam.sanity_checks
+      ansible.builtin.import_role:
+        name: ibm.isam.sanity_checks
+      tags: [sanity]
+    - name: Role ibm.isam.add_network_ipv4
+      ansible.builtin.include_role:
+        name: ibm.isam.add_network_ipv4
+      tags: [ipv4]
+      vars:
+        add_network_ipv4_label: "1.1"
+        add_network_ipv4_address: "{{ ipv4_1_1_ip_address }}"
+        add_network_ipv4_maskOrPrefix: "{{ ipv4_1_1_ip_mask }}"
+        add_network_ipv4_allowManagement: true
+      when: ipv4_1_1_ip_address is defined
+    - name: Role ibm.isam.set_network_ipv4_dhcp
+      ansible.builtin.import_role:
+        name: ibm.isam.set_network_ipv4_dhcp
+      tags: [dhcp]
+      vars:
+        set_network_ipv4_dhcp_label: "1.1"
+        set_network_ipv4_dhcp_allowManagement: false
+        set_network_ipv4_dhcp_enabled: false
+        set_network_ipv4_dhcp_providesDefaultRoute: false
+      when: ipv4_1_1_ip_address is defined
+    - name: Role ibm.isam.add_network_ipv4 (1.2)
+      ansible.builtin.include_role:
+        name: ibm.isam.add_network_ipv4
+      tags: [ipv4]
+      vars:
+        add_network_ipv4_label: "1.2"
+        add_network_ipv4_address: "{{ ipv4_1_2_ip_address }}"
+        add_network_ipv4_maskOrPrefix: "{{ ipv4_1_2_ip_mask }}"
+        add_network_ipv4_allowManagement: false
+      when: ipv4_1_1_ip_address is defined
+    - name: Role ibm.isam.set_network_hostname
+      ansible.builtin.import_role:
+        name: ibm.isam.set_network_hostname
+      tags: [hostname]
+      vars:
+        set_network_hostname_hostname: "{{ appliance_name }}"
+    - name: Role ibm.isam.config_dns
+      ansible.builtin.import_role:
+        name: ibm.isam.config_dns
+      tags: [dns]
+    - name: Role ibm.isam.config_ntp
+      ansible.builtin.import_role:
+        name: ibm.isam.config_ntp
+      tags: [ntp]
+    - name: Role ibm.isam.set_host_records
+      ansible.builtin.import_role:
+        name: ibm.isam.set_host_records
+      tags: [host, records]
+      vars:
+        set_host_records:
+          - addr: 192.168.198.144
+            hostnames:
+              - { name: isam1.ibm.com }
+              - { name: isam1 }
+          - addr: 192.168.198.145
+            hostnames:
+              - { name: isam2.ibm.com }
+              - { name: isam2 }
+          - addr: 192.168.198.153
+            hostnames:
+              - { name: isam3.ibm.com }
+              - { name: isam3 }
+    - name: Role ibm.isam.config_snmp_monitoring
+      ansible.builtin.import_role:
+        name: ibm.isam.config_snmp_monitoring
+      tags: [snmp]
+      vars:
+        config_snmp_monitoring_community: ibm
+        config_snmp_monitoring_port: 161
+    - name: Role ibm.isam.activate_module
+      ansible.builtin.import_role:
+        name: ibm.isam.activate_module
+      tags: [activate, wga]
+      vars:
+        activate_module_id: wga
+        activate_module_code: "{{ lookup('file', '/Users/ram/Documents/Work/Software/ISAM_90_ACTIVATION_CODE_MP_ML.txt') }}"
+
+- name: Setup Primary Appliance
+  hosts: primary
+  gather_facts: false
+  tasks:
+    - name: Role ibm.isam.config_policyserver
+      ansible.builtin.import_role:
+        name: ibm.isam.config_policyserver
+      tags: [policyserver, config]
+      vars:
+        config_policyserver_admin_pwd: "{{ sec_master_pwd }}"
+        config_policyserver_ldap_pwd: passw0rd
+    - name: Role ibm.isam.set_cluster_config
+      ansible.builtin.import_role:
+        name: ibm.isam.set_cluster_config
+      vars:
+        set_cluster_config_primary_master: "{{ ipv4_1_1_ip_address }}"
+    - name: Role ibm.isam.set_cert_replication
+      ansible.builtin.import_role:
+        name: ibm.isam.set_cert_replication
+      tags: [certificate, replication]
+    - name: Role ibm.isam.set_runtime_replication
+      ansible.builtin.import_role:
+        name: ibm.isam.set_runtime_replication
+      tags: [runtime, replication]
+    - name: Role ibm.isam.export_cluster_sign
+      ansible.builtin.import_role:
+        name: ibm.isam.export_cluster_sign
+      vars:
+        export_cluster_sign_filename: /Users/ram/Documents/Work/TechAcademy/primary.sign
+
+- name: Setup Restricted Appliances
+  hosts: restricted
+  gather_facts: false
+  vars:
+    reverseproxy_instance_name: default
+  tasks:
+    - name: Role ibm.isam.add_cluster_node
+      ansible.builtin.import_role:
+        name: ibm.isam.add_cluster_node
+      tags: [cluster, add]
+      vars:
+        add_cluster_node_signature_file: /Users/ram/Documents/Work/TechAcademy/primary.sign
+        add_cluster_node_restricted: true
+    - name: Role ibm.isam.set_tcpip_tuning
+      ansible.builtin.import_role:
+        name: ibm.isam.set_tcpip_tuning
+      tags: [tcpip]
+    - name: Role ibm.isam.create_reverseproxy
+      ansible.builtin.import_role:
+        name: ibm.isam.create_reverseproxy
+      tags: [reverseproxy, create]
+      vars:
+        create_reverseproxy_host: "{{ appliance_name.split('.')[0] }}"
+        create_reverseproxy_inst_name: "{{ reverseproxy_instance_name }}"
+        create_reverseproxy_ip_address: "{{ ipv4_1_2_ip_address }}"
+        create_reverseproxy_admin_id: "{{ sec_master_id }}"
+        create_reverseproxy_admin_pwd: "{{ sec_master_pwd }}"
+
+- name: Setup Primary Appliance
+  hosts: primary
+  gather_facts: false
+  tasks:
+    - name: Role ibm.isam.execute_pdadmin
+      ansible.builtin.import_role:
+        name: ibm.isam.execute_pdadmin
+      tags: [pdadmin, object, create]
+      vars:
+        execute_pdadmin_commands:
+          - object create /WebSEAL/ibm "Common Web Root for all Reverse Proxies" 5 ispolicyattachable yes
+        execute_pdadmin_isamuser: "{{ sec_master_id }}"
+        execute_pdadmin_isampwd: "{{ sec_master_pwd }}"
+
+- name: Setup Restricted Appliances part 2
+  hosts: restricted
+  gather_facts: false
+  vars:
+    reverseproxy_instance_name: default
+  tasks:
+    - name: Role ibm.isam.update_reverseproxy_conf
+      ansible.builtin.import_role:
+        name: ibm.isam.update_reverseproxy_conf
+      tags: [reverseproxy, update]
+      vars:
+        update_reverseproxy_conf_reverseproxy_id: "{{ reverseproxy_instance_name }}"
+        update_reverseproxy_conf_entries:
+          - stanza_id: server
+            entry_id: server-name
+            value_id: ibm

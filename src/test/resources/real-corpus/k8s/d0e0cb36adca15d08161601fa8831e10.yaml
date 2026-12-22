@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/core/secret_v1.json
+apiVersion: v1
+kind: Secret
+metadata:
+  name: prowlarr-db
+  namespace: storage
+  labels:
+    cnpg.io/reload: "true"
+type: kubernetes.io/basic-auth
+stringData:
+  username: ENC[AES256_GCM,data:HOcxDj06TYU=,iv:8ayyVl9IuMPhZ2YEWZWwxsmRSWtQ6YnfJnsEr7Vzyag=,tag:axJlW3fWfw06bbXVk3mMrA==,type:str]
+  password: ENC[AES256_GCM,data:E1h7txAKVH9Wmh/61DuLMbbT7hWf8VtP,iv:QXksWC2x5agBr3A8n6a9plW5A7JDieIdYlo+cmLhuZ0=,tag:1O7ma9QsyZQvw2djs8gIvw==,type:str]
+sops:
+  age:
+    - enc: |
+        -----BEGIN AGE ENCRYPTED FILE-----
+        YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAvTW5OOHZtdnUzOTJoVkZy
+        UnR5ckQ1UVJsVktBanBtbzZiWlkxYVI2Y3k0ClB3TnlQWURXMWVPZ0VpdzJaaFFN
+        bklyeXg1bmw1am9zRDR6a1BTNDkvWFUKLS0tIHJhakMvaDJyd3hRbk16cG1oeGZH
+        K0NNQUl1aklJTjZQSzNnYUd5cEJXekEK6R5TzEJj8xOl8NQtLajbjaag5iAzalWO
+        kO63NicGsINgR7wV8m1xEqjF0M3tfrYK0jYhq/PkyfsVX4VXv+JmLg==
+        -----END AGE ENCRYPTED FILE-----
+      recipient: age1undkver5jqs36xk2djfjemx8hyq4zl4wkfkrq3yx36zmedmduvkqkgs0rg
+  encrypted_regex: ^(data|stringData)$
+  lastmodified: "2026-11-01T12:02:35Z"
+  mac: ENC[AES256_GCM,data:BKwgovSoRYY/ODW4tjOX8+XbgbXjAH6aFPpC7hFL3eT1Ba3DZCc7C4fMRVFq3QUB7K05OXgrHkfnsz0uur3sF6S1ASPFHNgD0kh99De4yA4G5IsgA6pWYYMOvfo4sV41cfo5OwdWu9LLMbi62SxAbJHuAfA8c+hoTI2ZudhKOR4=,iv:6XIJP8PwZtfGTlUQks4iIqTDZiHlJ/i3Kb9X2hHglKU=,tag:FSVwT7EAw1njRtMQ9TJOhQ==,type:str]
+  mac_only_encrypted: true
+  version: 3.13.3

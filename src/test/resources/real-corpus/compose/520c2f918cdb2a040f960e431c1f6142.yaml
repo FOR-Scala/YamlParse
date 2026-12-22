@@ -1,0 +1,35 @@
+# Overseerr - A request management and media discovery tool for Plex.
+# Log in to the web interface and set up the admin user
+services:
+  overseerr:
+    container_name: overseerr.${HOST_NAME}
+    hostname: overseerr.${HOST_NAME}.lan
+    image: lscr.io/linuxserver/overseerr:latest
+    environment:
+      TZ: ${TZ}
+      PUID: ${PUID}
+      PGID: ${PGID}
+      DOMAINNAME: ${DOMAINNAME}
+    networks:
+      - mediaserver
+    ports:
+      - "${OVERSEERR_PORT}:5055"
+    volumes:
+      - ${DOCKERDIR}/overseerr/config:/config
+      - ${DOCKERDIR}/logs/overseer:/var/log
+    restart: always
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      ## Watchtower enabled?
+      - "com.centurylinklabs.watchtower.enable=true"
+      ## Homepage Labels
+      - "homepage.group=Media"
+      - "homepage.name=Overseerr"
+      - "homepage.icon=overseerr.png"
+      - "homepage.href=https://overseerr.${DOMAINNAME}/"
+      - "homepage.description=Request and manage your media"
+      ## Homepage Widget
+      - "homepage.widget.type=overseerr"
+      - "homepage.widget.url=http://overseerr.${HOST_NAME}:5055"
+      - "homepage.widget.key=${OVERSEERR_API_KEY}"

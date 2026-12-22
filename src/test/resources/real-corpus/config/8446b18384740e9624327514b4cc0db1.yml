@@ -1,0 +1,129 @@
+---
+ASPNETCORE_ENVIRONMENT: Development
+
+# Notify template IDs, deadline text, and UTM parameters
+Notify__PupilDataCheckConfirmTemplateId: 04d5ea15-63a4-4e13-8ed8-548477f734b2
+Notify__PupilDataCheckWithdrawTemplateId: 5e506276-2a7f-4208-8c0e-ade7ec46c457
+Notify__SubmissionNotificationTemplateId: f123aa5f-be65-4a57-8e6e-66b323337095
+Notify__BulkSubmissionNotificationTemplateId: 1a0b1085-f942-49cf-82f3-0270c4339513
+Notify__WithdrawNotificationTemplateId: e8667eed-7b52-42f7-a7e6-875b470e31c7
+Notify__DlqThresholdTemplateId: 517c069b-1566-473d-b8ad-8167f05ce723
+# AB#298309: the results-enquiry confirmation (all enquiry types). Template content and the
+# ops runbook: docs/technical/journeys/results-enquiry.md, "Confirmation email".
+Notify__ResultsEnquirySubmittedTemplateId: b93eb2fd-9fd4-4651-91eb-2735df5ba475
+Notify__LinkBaseUrl: https://check-performance-data-development.test.teacherservices.cloud/
+Notify__UtmSource: dev-check-performance-data
+Notify__UtmMedium: email
+Notify__UtmCampaigns__submission-confirm: dev-submission-confirm
+Notify__UtmCampaigns__withdraw-confirm: dev-withdraw-confirm
+Notify__UtmCampaigns__pupil-data-check: dev-pupil-data-check
+
+DfeSignIn__BaseUrl: https://test-api.signin.education.gov.uk/
+DfeSignIn__ClientId: CheckPerformanceData
+DfeSignIn__Audience: signin.education.gov.uk
+DfeSignIn__MetadataAddress: https://test-oidc.signin.education.gov.uk/.well-known/openid-configuration
+DfeSignIn__RequireHttpsMetadata: true
+DfeSignIn__ServiceId: F9CB3B88-11F7-4E52-AEA6-2E5E22218DBB
+GoogleTagManager__Enabled: true
+GoogleTagManager__PreviewId: env-4
+Clarity__Enabled: true
+Clarity__ProjectId: wjrp3ai9r0
+SeedDevelopmentData: true
+
+# Rules Engine Worker configuration
+RulesEngineOptions__QueueName: change-requests
+RulesEngineOptions__RetryDelayMs: 5000
+RulesEngineOptions__MaxMessagesPerPoll: 10
+RulesEngineOptions__EmptyQueueDelayMs: 5000
+RulesEngineOptions__MaxDequeueCount: 5
+RulesEngineOptions__RulesBlobContainer: rules-config
+RulesEngineOptions__RulesBlobName: rules.json
+RulesEngineOptions__LookupsBlobName: country-languages.json
+RulesEngineOptions__RefreshIntervalSeconds: 300
+RulesEngineOptions__StalenessWarningSeconds: 1800
+
+# Polly resilience settings
+PollySettings__MaxRetryAttempts: 3
+PollySettings__BaseDelayMilliseconds: 1000
+PollySettings__JitterMilliseconds: 500
+
+# Zendesk configuration (non-sensitive)
+ZendeskSettings__Subdomain: esfa-preprod
+ZendeskSettings__Domain: zendesk
+
+# School Checking Exercise Zendesk settings
+SchoolCheckingExercise__TargetViewTitle: Schools checking exercise View
+SchoolCheckingExercise__GroupId: 16886472637330
+SchoolCheckingExercise__ScrutinyGroupId: 19477734979474
+SchoolCheckingExercise__BrandId: 16853215883538
+# The "Results Enquiry DCI form". A results enquiry ticket uses it (#859). 0 leaves the form out.
+SchoolCheckingExercise__ResultsEnquiryTicketFormId: 28923213553682
+ 
+# Zendesk Ticket Field IDs
+ 
+ZendeskTicketFields__UpnId: 17207966711570
+ 
+ZendeskTicketFields__TypeOfOrganisationId: 360013574700
+ 
+ZendeskTicketFields__SurnameCypmdId: 19058409672594
+ 
+ZendeskTicketFields__SexId: 19058550118802
+ 
+ZendeskTicketFields__SchoolUrnId: 17207989310226
+ 
+ZendeskTicketFields__ReasonForRemovalId: 19381440546322
+ 
+ZendeskTicketFields__LdsMatchedPupilIdId: 17207993784978
+ 
+ZendeskTicketFields__KeyStageId: 19058126549778
+ 
+ZendeskTicketFields__DfeEstablishmentNumberId: 17207944800146
+ 
+ZendeskTicketFields__DecisionStatusId: 19056253670034
+ 
+ZendeskTicketFields__DateOfBirthCypmdId: 17208002901906
+ 
+ZendeskTicketFields__CypmdId: 20433125966866
+ 
+ZendeskTicketFields__CycleYearId: 19058058434322
+ 
+ZendeskTicketFields__CycleMonthId: 19058091622546
+ 
+ZendeskTicketFields__CorrectionTypeId: 19056595594898
+ 
+ZendeskTicketFields__CorrectionReason31Id: 19058912556690
+ 
+ZendeskTicketFields__AdmissionDateId: 17208027233554
+ 
+ZendeskTicketFields__ForenameCypmdId: 19058507283218
+ 
+ZendeskTicketFields__DciRefCypmdId: 28557688031250
+ 
+ZendeskTicketFields__AgeCypmdId: 28557798992018
+ 
+ZendeskTicketFields__DecisionReasonApprovedId: 19056477269010
+ZendeskTicketFields__DecisionReasonRejectedId: 19197936168210
+ZendeskTicketFields__CorrectionReason21Id: 19058760113298
+ZendeskTicketFields__LdsMatchedPupilId2Id: 19269521160978
+ZendeskTicketFields__PupilYearGroupCypmdId: 19269588914066
+ZendeskTicketFields__AdditionalCommentsCypmdId: 28923073020818
+# Results enquiry ticket fields (#859)
+ZendeskTicketFields__CustomerNameCypmdId: 17208014017042
+ZendeskTicketFields__EmailAddressCypmdId: 26026521110802
+ZendeskTicketFields__SchoolNameCypmdId: 26024268310034
+ZendeskTicketFields__DfeNumberCypmdId: 26684339499154
+ZendeskTicketFields__SituationCypmdId: 28922838452370
+ZendeskTicketFields__GradedExamCypmdId: 28923016349586
+ZendeskTicketFields__TLevelExamsCypmdId: 38951552435474
+ZendeskTicketFields__WithdrawalQualificationCypmdId: 38951562177042
+ZendeskTicketFields__WholeCohortAffectedCypmdId: 28922965623442
+ZendeskTicketFields__NumberOfQualificationsCypmdId: 28922893198738
+ZendeskTicketFields__AoNameCypmdId: 28922951358994
+ZendeskTicketFields__QanCypmdId: 29486353791122
+ZendeskTicketFields__QualificationNameCypmdId: 21400086269970
+ZendeskTicketFields__SyllabusCodeCypmdId: 21400041152146
+ZendeskTicketFields__AwardDateCypmdId: 28922994600722
+ZendeskTicketFields__NcnCypmdId: 28923065019282
+ZendeskTicketFields__CurrentGradeCypmdId: 28923058135314
+ZendeskTicketFields__RevisedGradeCypmdId: 29316133980946
+ZendeskTicketFields__PopulateDecisionReasonForAutoRejected: true

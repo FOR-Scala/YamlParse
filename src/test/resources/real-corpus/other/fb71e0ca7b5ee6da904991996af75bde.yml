@@ -1,0 +1,224 @@
+name: build
+description: Build with an exact native binary or reusable Cargo dependencies.
+
+inputs:
+  toolchain:
+    description: Resolved Rust version of this run's native producer.
+    default: ''
+  native-key:
+    description: Identity of the binary uploaded by this run's base job.
+    default: ''
+  native-tests:
+    description: Restore Cargo dependencies even on a binary hit, for native tests.
+    default: 'false'
+  borrow:
+    description: Take the native scanner an earlier run compiled, when `main`'s cache has none. A pull request and a merge group always do.
+    default: 'false'
+
+outputs:
+  native-artifact:
+    description: The name a job uploads its native scanner under, and every later lookup asks for.
+    value: ${{ steps.native.outputs.artifact }}
+  native-tree:
+    description: git's tree id for packages/sense/native at HEAD.
+    value: ${{ steps.native.outputs.tree }}
+  toolchain:
+    description: Resolved Rust release used to build the native scanner.
+    value: ${{ steps.native.outputs.toolchain }}
+  native-inputs:
+    description: Git identity of all compiled native inputs.
+    value: ${{ steps.native.outputs.inputs }}
+  native-key:
+    description: Native inputs, resolved compiler, platform, architecture and the glibc it links against.
+    value: ${{ steps.native.outputs.key }}
+
+runs:
+  using: composite
+  steps:
+    # Resolve the toolchain before either cache: `stable` can change without
+    # changing the crate's tree. The dependency cache also keys on rustc.
+    - name: a compiler for the native scanner
+      shell: bash
+      run: |
+        command -v cargo >/dev/null && exit 0
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+    - name: use the producer's compiler
+      if: inputs.toolchain != ''
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+      run: |
+        rustup toolchain install "$TOOLCHAIN" --profile minimal
+        echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
+
+    - name: name the native build
+      id: native
+      shell: bash
+      working-directory: packages/sense/native
+      env:
+        PLATFORM: ${{ runner.os }}-${{ runner.arch }}
+      run: |
+        inputs=$(node --input-type=module -e '
+          import { appendFileSync } from "node:fs";
+          import { nativeBuildInputs } from "./build-inputs.mjs";
+          const inputs = nativeBuildInputs("../../..");
+          if (!inputs?.clean) throw new Error("CI native inputs have no clean git identity");
+          // An artifact name may not hold the colon of the identity.
+          const artifact = `variance-native-${inputs.identity.replaceAll(":", "-")}`;
+          appendFileSync(process.env.GITHUB_OUTPUT, `tree=${inputs.tree}\ninputs=${inputs.identity}\nartifact=${artifact}\n`);
+          process.stdout.write(inputs.identity);
+        ')
+        libc=$(ldd --version 2>/dev/null | awk 'NR == 1 { print $NF }' || true)
+        # build.mjs links this host's binary at its target's glibc floor with
+        # the pinned linker, which makes it independent of the runner's glibc
+        # and names the linker, as the binary's stamp does.
+        floor=$(node --input-type=module -e 'import { hostTarget } from "./targets.mjs"; process.stdout.write(hostTarget()?.glibc ?? "")')
+        echo "floor=$floor" >> "$GITHUB_OUTPUT"
+        linked=$(FLOOR=$floor node --input-type=module -e 'import { linkedAt } from "./targets.mjs"; const f = process.env.FLOOR; process.stdout.write(f ? linkedAt(f).replaceAll(" ", "-") : "")')
+        compiler=$(rustc -vV | sha256sum | cut -d ' ' -f 1)
+        echo "toolchain=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+        rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
+        echo "libc=${libc:-none}" >> "$GITHUB_OUTPUT"
+        echo "key=sense-native-v2-$PLATFORM-${linked:-libc-${libc:-none}}-$compiler-$inputs" >> "$GITHUB_OUTPUT"
+
+    # A run hands its binary directly to compatible jobs. A different tree or
+    # environment falls through to its own cache/build, never a guessed binary,
+    # and so does an artifact that is not there: a tree merged with a newer
+    # `main` may name it otherwise than the workflow that uploaded it.
+    - name: take this run's native scanner
+      id: download
+      if: inputs.native-key != '' && inputs.native-key == steps.native.outputs.key
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: ${{ steps.native.outputs.artifact }}
+        path: packages/sense/npm
+
+    # Read on every run, written by a push to `main` alone (the last step):
+    # a pull request, a merge group or a dispatch restores what `main` built
+    # and leaves nothing in the cache for another run. Asked first, because its
+    # key names the compiler too.
+    - name: restore the native scanner
+      id: cache
+      if: steps.download.outcome != 'success'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          packages/sense/npm/*/scan.node
+          packages/sense/npm/*/scan.node.tree
+          packages/sense/npm/*/variance.exe
+          packages/sense/npm/*/variance.exe.tree
+        key: ${{ steps.native.outputs.key }}
+
+    # A crate `main` has not built yet is not in the cache, and a pull request
+    # compiled it again on each push, then its merge group did. The artifact is
+    # named for the compiled inputs, so an earlier run that compiled them is
+    # found by name. Any run of a branch in this repository can supply one;
+    # a fork's cannot. A push to `main` does not look unless its caller asks:
+    # it compiles what it caches for every later run. A lookup that fails costs
+    # a compile, never the job.
+    - name: find an earlier run's native scanner
+      id: earlier
+      if: steps.download.outcome != 'success' && steps.cache.outputs.cache-hit != 'true' && (inputs.borrow == 'true' || github.event_name == 'pull_request' || github.event_name == 'merge_group')
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        ARTIFACT: ${{ steps.native.outputs.artifact }}
+      run: |
+        uploads=$(curl -sSf --max-time 20 -H "Authorization: Bearer $GITHUB_TOKEN" \
+          "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&name=$ARTIFACT") \
+          && run=$(node --input-type=module -e "
+            import { readFileSync } from 'node:fs';
+            import { nativeRun } from './tools/native-run.mjs';
+            console.log(nativeRun(JSON.parse(readFileSync(0, 'utf8')).artifacts) ?? '');
+          " <<< "$uploads") || run=
+        echo "$ARTIFACT: ${run:-no earlier run}"
+        echo "run=$run" >> "$GITHUB_OUTPUT"
+
+    # The key cannot be compared across runs, since each resolves its own
+    # compiler, so the binary is laid down and build.mjs, which owns the stamp,
+    # says below whether it is current: the compiled inputs' tree, the glibc
+    # floor and the pinned linker, not the compiler.
+    - name: take another run's native scanner
+      id: borrowed
+      if: steps.earlier.outputs.run != ''
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: ${{ steps.native.outputs.artifact }}
+        path: packages/sense/npm
+        run-id: ${{ steps.earlier.outputs.run }}
+        github-token: ${{ github.token }}
+
+    # A borrowed binary that is not current falls through to Cargo's
+    # dependencies as any miss does.
+    - name: is the borrowed scanner current
+      id: current
+      if: steps.borrowed.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      run: |
+        scanner=$(node packages/sense/native/build.mjs --compiles)
+        cli=$(node packages/sense/native/build.mjs --cli --compiles)
+        if [ "$scanner" = false ] && [ "$cli" = false ]; then
+          echo "current=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    # Cache compiled dependencies across source edits, rather than starting
+    # Cargo from nothing on every binary miss. rust-cache keys the resolved
+    # compiler, manifests, lockfiles and build flags; libc separates the host
+    # from containers with a different linker floor. Native-test jobs keep
+    # their debug dependencies separately, so a release-only producer cannot
+    # win a save race and discard them. Cargo owns freshness. Only a push to
+    # `main` saves, so a pull request restores `main`'s and writes nothing.
+    - name: restore Cargo compilation
+      if: (steps.cache.outputs.cache-hit != 'true' && steps.download.outcome != 'success' && steps.current.outputs.current != 'true') || inputs.native-tests == 'true'
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: packages/sense/native
+        shared-key: sense-${{ runner.os }}-${{ runner.arch }}-libc-${{ steps.native.outputs.libc }}-tests-${{ inputs.native-tests }}
+        cache-on-failure: 'true'
+        cache-bin: 'false'
+        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+    # The linker for a target's glibc floor, which build.mjs refuses to build
+    # without in CI. Only when build.mjs says it will compile: it owns the
+    # stamp, and a binary an earlier lookup left on disk may not be current.
+    - name: will the native scanner compile
+      id: compiles
+      if: steps.native.outputs.floor != ''
+      shell: bash
+      run: |
+        scanner=$(node packages/sense/native/build.mjs --compiles)
+        cli=$(node packages/sense/native/build.mjs --cli --compiles)
+        if [ "$scanner" = true ] || [ "$cli" = true ]; then
+          echo "native=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "native=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: a linker for the glibc floor
+      if: steps.compiles.outputs.native == 'true'
+      uses: ./.github/actions/zigbuild
+
+    # build.mjs checks the restored binary's compiled-input stamp before skipping Cargo.
+    - name: build
+      shell: bash
+      run: yarn build
+
+    # The binary `yarn build` compiled, saved under the key restored above.
+    # Only a push to `main` writes it, and only what it compiled itself: the
+    # key names the compiled inputs, so an entry is never replaced, and a
+    # borrowed binary never enters the cache.
+    - name: save the native scanner
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && steps.current.outputs.current != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          packages/sense/npm/*/scan.node
+          packages/sense/npm/*/scan.node.tree
+          packages/sense/npm/*/variance.exe
+          packages/sense/npm/*/variance.exe.tree
+        key: ${{ steps.native.outputs.key }}

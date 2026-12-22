@@ -1,0 +1,124 @@
+# renovate: datasource=github-tags depName=golang/go extractVersion=^go(?<version>\d+\.\d+\.\d+)(rc\d+)?$
+go_version: 1.27.5
+# renovate: datasource=github-releases depName=caddyserver/caddy extractVersion=^(?<version>v\d+\.\d+\.\d+)$
+caddy_version: v2.11.9
+# renovate: datasource=github-tags depName=caddy-dns/cloudflare extractVersion=^(?<version>v\d+\.\d+\.\d+)$
+caddy_cloudflare_version: v0.2.4
+# renovate: datasource=github-tags depName=hslatman/caddy-crowdsec-bouncer extractVersion=^(?<version>v\d+\.\d+\.\d+)$
+caddy_crowdsec_bouncer_version: v0.15.1
+
+# Credentials (DNS provider API tokens, CrowdSec bouncer key) are passed to
+# Caddy via systemd LoadCredential= so they never land in the world-readable
+# Caddyfile. Sources are root-only; systemd exposes them to the caddy user
+# under caddy_credentials_dir at service start.
+caddy_credentials_source_dir: /etc/caddy/credentials
+caddy_credentials_dir: /run/credentials/caddy.service
+caddy_credentials:
+  - cloudflare_api_token
+  - crowdsec_appsec_api_key
+
+# Per-proxy path filtering and AppSec exclusions, all optional. Caddy path
+# matcher patterns are case-insensitive and match the decoded, cleaned path
+# (dot segments resolved, slashes merged); query strings are ignored. A pattern
+# without a wildcard only matches that exact path, so list `/x` and `/x/*`
+# separately.
+#   blocked_paths: answered with a 404 by Caddy instead of being proxied.
+#   allowed_paths: everything else is answered with a 404 (internal-only routes).
+#   appsec_skip_paths: routed without CrowdSec AppSec inspection.
+# Blocked routes stay reachable through the in-cluster Envoy gateway (LAN).
+caddy_reverse_proxies:
+  - subdomain: bitwarden
+    tailnet_node: homelab-bitwarden
+    port: 80
+    # Vaultwarden admin panel stays LAN-only (Envoy in the cluster).
+    blocked_paths:
+      - /admin
+      - /admin/*
+  - subdomain: freshrss
+    tailnet_node: homelab-freshrss
+    port: 80
+  - subdomain: nextcloud
+    tailnet_node: homelab-nextcloud
+    port: 8080
+    # Admin UI, app management, updater and CLI entrypoints stay LAN-only.
+    # Sync (/remote.php/dav), share links, login flow and OCS client APIs stay open.
+    blocked_paths:
+      - /settings/admin*
+      - /index.php/settings/admin*
+      - /settings/apps*
+      - /index.php/settings/apps*
+      - /index.php/apps/logreader*
+      - /cron.php
+      - /updater*
+      - /occ
+      - /console.php
+    # WebDAV sync uploads arbitrary user file names and contents: a synced
+    # .env or WordPress backup matches virtual-patching rules and gets the
+    # syncing device banned. Nextcloud authenticates these routes itself.
+    appsec_skip_paths:
+      - /remote.php/dav/*
+      - /remote.php/webdav/*
+      - /public.php/dav/*
+      - /public.php/webdav/*
+  - subdomain: immich
+    tailnet_node: homelab-immich
+    port: 2283
+    # Admin web UI, admin-only API, license and FUTO backups stay LAN-only. The
+    # mobile app, shared links and /api/api-keys (per-user keys) stay open.
+    blocked_paths:
+      - /admin
+      - /admin/*
+      - /api/admin
+      - /api/admin/*
+      - /api/system-config
+      - /api/system-config/*
+      - /api/system-metadata
+      - /api/system-metadata/*
+      - /api/jobs
+      - /api/jobs/*
+      - /api/queues
+      - /api/queues/*
+      - /api/server/statistics
+      - /api/server/license
+      - /api/futo-backups
+      - /api/futo-backups/*
+  - subdomain: n8n
+    tailnet_node: homelab-n8n
+    port: 5678
+    # Only webhook/form ingestion is exposed. The editor, /rest (including the
+    # OAuth credential callbacks, which run in the admin's own browser and reach
+    # Envoy via split-horizon DNS) and /api/v1 stay LAN-only. Prefixes are n8n's
+    # defaults; update if N8N_ENDPOINT_* is set.
+    allowed_paths:
+      - /webhook/*
+      - /form/*
+      - /webhook-waiting/*
+      - /form-waiting/*
+      - /healthz
+      - /healthz/readiness
+  - subdomain: paperless
+    tailnet_node: homelab-paperless
+    port: 8000
+    # Django admin and the unauthenticated OpenAPI schema stay LAN-only.
+    blocked_paths:
+      - /admin
+      - /admin/*
+      - /api/schema
+      - /api/schema/*
+
+caddy_reverse_proxies_ext:
+  - subdomain: links
+    tailnet_node: homelab-homepage-ext
+    port: 3000
+    # Unauthenticated homepage API routes that expose cluster state or proxy
+    # credentials; the ext page uses none of them.
+    blocked_paths:
+      - /api/kubernetes
+      - /api/kubernetes/*
+      - /api/docker
+      - /api/docker/*
+      - /api/services/proxy
+      - /api/mcp
+      - /api/widgets/customapi
+      - /api/widgets/resources
+      - /api/validate

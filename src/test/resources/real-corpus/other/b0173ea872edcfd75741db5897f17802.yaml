@@ -1,0 +1,21 @@
+ovh_application_key: ENC[AES256_GCM,data:awpId7tnAoEyCT0F/eB+pQ==,iv:adMzo1Bdb+VC/TF3hzB2MZsybxFWDMB+IQWnPPnw6aI=,tag:EpMT3xi7pPfUMc4yzgSL4A==,type:str]
+ovh_application_secret: ENC[AES256_GCM,data:kykFceqr9IYnWYED8yc4F3LrJ10GcdgMSH4frzqKv0w=,iv:wze+dwYvzsd16Tj/l2qZVL31seon5ObCxbmz3AjfYGM=,tag:BJHsCyoWcnz3vPIfYVWKcA==,type:str]
+ovh_consumer_key: ENC[AES256_GCM,data:BpPUANxTiDkUZ4vkZ5cWGkfmHf0gKw1o7k+kfFyp8kM=,iv:WU51S0aHQgz6JXriZjz2TPaywwk+u63e9Xl08b5BaOg=,tag:JmxgBglIzxdk6osdI6Ms3Q==,type:str]
+AWS_ACCESS_KEY_ID: ENC[AES256_GCM,data:IOhF70t7H1SP+qg9KVnbk67D3m1IsqhWUXkhXv1ShKU=,iv:B7kOU2Paya1jtSnySoOBm2bJEi9pKfXzt7ai/asOBIk=,tag:83Zkr0QxKQLt3oT7kYlg6A==,type:str]
+AWS_SECRET_ACCESS_KEY: ENC[AES256_GCM,data:RQAi7G2peHrkFMQQ0SF1RDl4ImTc1Oi3rLyrWI2v0Ao=,iv:68bLFowR8yRUWKYN2Wm2QSPt/dGfRZ1PeJm5QFCYWXQ=,tag:1dd26rkT6CRcu4I4Tk7X4Q==,type:str]
+authelia_admin_password: ENC[AES256_GCM,data:nS0XlQxwprAL8Om564/KEZgJIuloRDzoqGKDNyAhQMQ=,iv:iPB+dRcmU1CfXCPXLxG82Nkw8SNLZHClJlQXD1qavzc=,tag:XpDiAK/0zSByreawpAZ9BQ==,type:str]
+sops:
+    age:
+        - recipient: age1sy62utnmvgf6s3h4nsmpuy0323r92ryjg4l5t8gneg063n6jrvvscp0qg2
+          enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBuMGRoM0ZMUVlNTzUrL05Q
+            VDRBN0FDOWd2WHJ3TGlNS2lKQkxDbmVaazJVCmxoQkZ4V0NBcmRzNkhBWFEya21a
+            Z0JmNFZiMkVwbEJYQ0xpbE5GTWpLbVUKLS0tIGkzRXFVOE1PRkloRjd0OGJacVRP
+            MjdXNzZ2WENDT1lyVkV3WW5ySlFNdU0KWAmz6fpziGzu7BcyFzLVQSYfs8d8yx1e
+            hO7CiH+2ND3MvkvlmD3mfHUnWzcKhuTeb3h3cLW0p/wUb+6oXsGk2g==
+            -----END AGE ENCRYPTED FILE-----
+    lastmodified: "2026-11-01T19:14:16Z"
+    mac: ENC[AES256_GCM,data:5apDEYhcEUrB3zKPkFwx3H+871HX3EUpRdAphay0IhV8IGmmUcAJx2CnPWlMxaKAqBgGqMr2WzSXWdjB3cN9s1FdKMF4ThQKpbLQDg59HjriPyYtpPxTkiWWtUcyswKP1fyNvKgrG/khXPKdmL5+Sp1QCgH09WURJzjW7i8WZa4=,iv:o8AELxOLtsXoesniyVS9BbV5qSZHdrM6hGn6pEW3Kjw=,tag:jDHtzm2hGRkjZOGp4tAUBQ==,type:str]
+    unencrypted_suffix: _unencrypted
+    version: 3.12.2

@@ -1,0 +1,43 @@
+name: pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_run:
+    workflows: [snapshot]
+    types: [completed]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: pages
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: '3.12' }
+      - run: pip install numpy
+      - name: latest passing done check from the data branch
+        run: |
+          git fetch origin data
+          git show FETCH_HEAD:data/check.json > /tmp/check.json
+          python -c 'import json; assert json.load(open("/tmp/check.json"))["status"] == "pass"'
+          mv /tmp/check.json data/check.json
+      - run: python -m dat.build_site
+      - name: stage site (site/ at the root with its fonts, the CSVs under data/)
+        run: |
+          mkdir -p _site/data
+          cp -r site/. _site/
+          cp data/*.csv _site/data/
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: _site }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

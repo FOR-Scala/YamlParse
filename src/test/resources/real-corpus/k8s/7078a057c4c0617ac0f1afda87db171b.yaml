@@ -1,0 +1,815 @@
+# Snow ingesters (Ottawa River basin) -> swe_daily, snow_surveys.
+#   swe-caldas-ingest : ECCC GeoMet CaLDAS-NSRPS 2.5 km SWE analysis (point samples). No auth.
+#   swe-era5-ingest   : Copernicus ERA5-Land snow_depth_water_equivalent (basin/north/south means).
+#                       Needs timescaledb-credentials/CDS_API_KEY + ERA5-Land licence accepted on CDS.
+#   nbmca-ingest      : North Bay-Mattawa Conservation Authority field snow surveys. No auth.
+# Schema (swe_daily, swe_locations, snow_surveys) is in the timescaledb-bootstrap ConfigMap (10-timescaledb.yaml).
+---
+# Script ConfigMap — kept in sync with ingesters/swe-ingest/caldas_ingest.py.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swe-caldas-ingest-script
+  namespace: freshet
+data:
+  caldas_ingest.py: |
+    """
+    CaLDAS-NSRPS snow-water-equivalent ingester (Ottawa River basin).
+
+    Samples ECCC GeoMet layer `CaLDAS-NSRPS_2.5km_SnowWaterEquiv` ("Snow water
+    equivalent (land surface) [mm]" — the Canadian operational land-data-
+    assimilation analysis, 2.5 km) via WMS GetFeatureInfo at a fixed list of
+    named points across the basin's sub-basins, and writes one swe_daily row per
+    point per day (source='caldas-nsrps').
+
+    Why points and not an area mean: python:3.12-alpine has no GDAL/rasterio, and
+    GetFeatureInfo is dependency-free. The named points are chosen to (a) match the
+    labels on the ORRPB's biweekly SWE map and (b) line up with the ECCC stations
+    the case file already uses (Val-d'Or, Parent, Témiscaming), so the series are
+    directly comparable. Sub-basin means are then just an aggregate query over
+    swe_locations.subbasin.
+
+    GeoMet serves only the current analysis (its `time` dimension is a single
+    timestamp), so there's no historical pull — the archive accumulates forward
+    from when this cron starts. ERA5-Land (era5_ingest.py) carries the back-history.
+
+    A snow-free point in the CaLDAS domain returns an empty GetFeatureInfo feature
+    collection; we record that as 0.0 mm (not a gap). Coordinates outside the
+    NSRPS domain would also return empty — all the points below are in-domain.
+
+    Stdlib only. Env: POSTGREST_URL (default in-cluster service).
+    """
+
+    import json
+    import os
+    import sys
+    import time as _time
+    import urllib.parse
+    import urllib.request
+    from datetime import datetime, timezone
+
+    POSTGREST = os.environ.get("POSTGREST_URL", "http://postgrest.data.svc.cluster.local:3000")
+    GEOMET = "https://geo.weather.gc.ca/geomet"
+    LAYER = "CaLDAS-NSRPS_2.5km_SnowWaterEquiv"
+    USER_AGENT = "homelab-freshet-swe-ingest/1 (+https://github.com/aachtenberg/ottawa-river-freshet)"
+
+    # region slug, display name, sub-basin slug, lat, lon.
+    # Sub-basins: upper-ottawa (Témiscaming reach + Quebec headwaters / Cabonga-
+    # Dozois), gatineau, lievre, lower-mainstem (Pembroke down to Ottawa, incl.
+    # Petawawa / Coulonge / Bonnechère drainage on either bank). Checked against
+    # delineated watersheds on 2026-12-16: Val-d'Or lies just over the divide, in
+    # James Bay drainage, and is kept only for its long climate record.
+    POINTS = [
+        # --- upper Ottawa main stem & northern headwaters (the dominant freshet feeder) ---
+        ("temiscaming",        "Témiscaming, QC",            "upper-ottawa",   46.72, -79.10),
+        ("ville-marie",        "Ville-Marie, QC",            "upper-ottawa",   47.33, -79.43),
+        ("rouyn-noranda",      "Rouyn-Noranda, QC",          "upper-ottawa",   48.24, -79.02),
+        ("val-dor",            "Val-d'Or, QC",               "james-bay",      48.05, -77.78),
+        ("parent",             "Parent, QC",                 "gatineau",       47.92, -74.62),
+        ("dozois",             "Dozois reservoir area, QC",  "upper-ottawa",   47.50, -77.00),
+        ("mattawa",            "Mattawa, ON",                "upper-ottawa",   46.32, -78.70),
+        # --- Gatineau River sub-basin ---
+        ("maniwaki",           "Maniwaki, QC",               "gatineau",       46.38, -75.97),
+        ("baskatong",          "Baskatong reservoir, QC",    "gatineau",       46.80, -75.85),
+        ("sainte-anne-du-lac", "Sainte-Anne-du-Lac, QC",     "lievre",         46.87, -75.33),
+        # --- Lièvre River sub-basin ---
+        ("mont-laurier",       "Mont-Laurier, QC",           "lievre",         46.55, -75.50),
+        ("lac-du-cerf",        "Lac-du-Cerf, QC (Lièvre)",   "lievre",         46.45, -75.36),
+        # --- lower main stem (Pembroke -> Ottawa, both banks) ---
+        ("pembroke",           "Pembroke, ON",               "lower-mainstem", 45.82, -77.11),
+        ("petawawa",           "Petawawa R. headwaters, ON", "lower-mainstem", 45.90, -78.00),
+        ("fort-coulonge",      "Fort-Coulonge, QC",          "lower-mainstem", 45.84, -76.73),
+        ("ottawa",             "Ottawa, ON",                 "lower-mainstem", 45.42, -75.70),
+        # --- NBMCA snow courses, so each field survey (nbmca_ingest.py -> snow_surveys,
+        # same slugs) can be read against the model at the same place. Coordinates are
+        # CanSWE's for these courses (ONR-6009, ONR-6005, ONR-6006). The North Bay one
+        # predates the course's 2012 move to the golf club, so that pairing is approximate.
+        # Corbeil and North Bay drain to Lake Nipissing, not the Ottawa: hence their own
+        # sub-basin, to keep them out of any basin mean. (CanSWE's own rows for these
+        # courses say lower-mainstem: canswe_ingest.py assigns sub-basins by latitude
+        # alone, so do not average across sources by sub-basin.)
+        ("chisholm",           "Chisholm, ON (NBMCA)",       "upper-ottawa",   46.13974, -79.15807),
+        ("corbeil",            "Corbeil, ON (NBMCA)",        "nipissing",      46.26667, -79.30000),
+        ("north-bay",          "North Bay, ON (NBMCA)",      "nipissing",      46.34724, -79.43966),
+    ]
+
+
+    def get_json(url):
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=45) as r:
+            return r.read().decode("utf-8", "replace")
+
+
+    def sample_point(lat, lon):
+        """Return (swe_mm, analysis_iso) for the point, or (None, None) on error.
+        Empty feature collection (in-domain, snow-free) -> (0.0, None)."""
+        d = 0.05  # ~5-6 km half-box; the 5x5 grid + centre pixel lands inside it
+        bbox = f"{lat - d},{lon - d},{lat + d},{lon + d}"  # WMS 1.3.0 EPSG:4326 axis order = lat,lon
+        params = {
+            "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetFeatureInfo",
+            "LAYERS": LAYER, "QUERY_LAYERS": LAYER, "CRS": "EPSG:4326",
+            "BBOX": bbox, "WIDTH": "5", "HEIGHT": "5", "I": "2", "J": "2",
+            "INFO_FORMAT": "application/json", "STYLES": "",
+        }
+        url = GEOMET + "?" + urllib.parse.urlencode(params)
+        try:
+            body = get_json(url)
+        except Exception as e:
+            print(f"    GetFeatureInfo error: {e}", file=sys.stderr)
+            return None, None
+        try:
+            j = json.loads(body)
+        except json.JSONDecodeError:
+            # GeoMet returns an XML ServiceException on bad requests
+            print(f"    non-JSON response: {body[:200]}", file=sys.stderr)
+            return None, None
+        feats = j.get("features") or []
+        if not feats:
+            return 0.0, None  # in-domain, no snow
+        props = feats[0].get("properties", {})
+        val = props.get("value")
+        if val is None:
+            return 0.0, None
+        return float(val), props.get("time")
+
+
+    def post(table, rows, prefer="resolution=merge-duplicates"):
+        if not rows:
+            return
+        body = json.dumps(rows).encode("utf-8")
+        req = urllib.request.Request(
+            f"{POSTGREST}/{table}", data=body, method="POST",
+            headers={"Content-Type": "application/json", "Prefer": prefer},
+        )
+        with urllib.request.urlopen(req, timeout=60) as r:
+            print(f"  POST /{table} -> HTTP {r.status} ({len(rows)} rows)")
+
+
+    def main():
+        today = datetime.now(timezone.utc).date()
+        rows, locs = [], []
+        analysis_iso = None
+        for slug, name, subbasin, lat, lon in POINTS:
+            swe, t_iso = sample_point(lat, lon)
+            if t_iso and not analysis_iso:
+                analysis_iso = t_iso
+            if swe is None:
+                print(f"  {slug:20s} -> SKIP (fetch failed)")
+            else:
+                # date the row to the analysis day if GeoMet gave one, else today UTC
+                day = (datetime.fromisoformat(t_iso.replace("Z", "+00:00")).date()
+                       if t_iso else today)
+                rows.append({"time": day.isoformat(), "region": slug,
+                             "source": "caldas-nsrps", "swe_mm": round(swe, 2),
+                             "swe_dep_mm": None})
+                print(f"  {slug:20s} -> {swe:7.2f} mm  ({day})")
+            locs.append({"region": slug, "name": name, "kind": "point",
+                         "subbasin": subbasin, "lat": lat, "lon": lon,
+                         "source": "caldas-nsrps"})
+            _time.sleep(0.3)  # be polite to GeoMet
+
+        if not rows:
+            print("No SWE rows produced — aborting (did GeoMet change the layer name?).", file=sys.stderr)
+            sys.exit(1)
+
+        print(f"Analysis timestamp: {analysis_iso or '(none — all points snow-free)'}")
+        post("swe_daily", rows)
+        post("swe_locations", locs, prefer="resolution=merge-duplicates")
+        print(f"Done: {len(rows)} swe_daily rows, {len(locs)} swe_locations upserts.")
+
+
+    if __name__ == "__main__":
+        main()
+
+---
+# Script ConfigMap — kept in sync with ingesters/swe-ingest/era5_ingest.py.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swe-era5-ingest-script
+  namespace: freshet
+data:
+  era5_ingest.py: |
+    """
+    ERA5-Land snow-water-equivalent ingester (Ottawa River basin).
+
+    Pulls Copernicus ERA5-Land `snow_depth_water_equivalent` (despite the name,
+    this variable IS snow water equivalent — units: m of water equivalent) for a
+    bounding box over the Ottawa River basin, one timestep per day (00:00 UTC —
+    SWE is a slowly-varying state variable, so a daily snapshot is plenty and keeps
+    the download tiny), and writes swe_daily rows (source='era5land') for:
+      - 'basin-total'  — mean over the whole bbox
+      - 'north-half'   — mean over the bbox north of 46.7 N (the upper-Ottawa /
+                         Témiscaming reach — the "is the north carrying more than
+                         the maps showed" question)
+      - 'south-half'   — mean over the bbox south of 46.7 N (lower main stem,
+                         Gatineau/Lièvre mouths)
+
+    ERA5-Land runs 1950 -> ~5 days ago, so this is the deep-history feed (the
+    CaLDAS-NSRPS ingester only has the current operational analysis). Two modes:
+      - rolling (default): request the last ERA5_LOOKBACK_DAYS days.
+      - backfill: set ERA5_START / ERA5_END (YYYY-MM-DD) to request a fixed range;
+        if the range spans >1 calendar year it is fetched year-by-year so a partial
+        run is resumable.
+
+    Deps: cdsapi (pure-python) + netCDF4. Image installs them at start (see
+    swe-ingest.yml). Auth: writes ~/.cdsapirc from CDS_API_URL (default
+    https://cds.climate.copernicus.eu/api) and CDS_API_KEY (your CDS Personal
+    Access Token). The dataset licence must be accepted once on the CDS website or
+    requests 403.
+
+    Env: POSTGREST_URL, CDS_API_KEY (required), CDS_API_URL, ERA5_LOOKBACK_DAYS
+    (default 14), ERA5_START, ERA5_END, ERA5_BBOX ("N,W,S,E", default Ottawa basin).
+    """
+
+    import json
+    import os
+    import sys
+    import tempfile
+    import urllib.request
+    from datetime import date, datetime, timedelta, timezone
+
+    POSTGREST = os.environ.get("POSTGREST_URL", "http://postgrest.data.svc.cluster.local:3000")
+    DATASET = "reanalysis-era5-land"
+    VARIABLE = "snow_depth_water_equivalent"
+    # bbox as CDS "area" = [North, West, South, East]; default covers the Ottawa basin
+    _bbox_env = os.environ.get("ERA5_BBOX", "48.5,-80.0,45.0,-74.0")
+    NORTH, WEST, SOUTH, EAST = (float(x) for x in _bbox_env.split(","))
+    SPLIT_LAT = 46.7  # north/south divide ~ Témiscaming reach vs lower basin
+    LOOKBACK_DAYS = int(os.environ.get("ERA5_LOOKBACK_DAYS", "14"))
+
+
+    def write_cdsapirc():
+        key = os.environ.get("CDS_API_KEY")
+        if not key:
+            print("CDS_API_KEY not set — cannot talk to the Climate Data Store.", file=sys.stderr)
+            sys.exit(2)
+        url = os.environ.get("CDS_API_URL", "https://cds.climate.copernicus.eu/api")
+        rc = os.path.expanduser("~/.cdsapirc")
+        with open(rc, "w") as f:
+            f.write(f"url: {url}\nkey: {key}\n")
+        os.chmod(rc, 0o600)
+
+
+    def day_range(start: date, end: date):
+        d = start
+        while d <= end:
+            yield d
+            d += timedelta(days=1)
+
+
+    def fetch_block(client, year, months, days):
+        """Download one ERA5-Land NetCDF for (year, months, days) -> temp filepath."""
+        target = tempfile.NamedTemporaryFile(suffix=".nc", delete=False).name
+        client.retrieve(DATASET, {
+            "variable": VARIABLE,
+            "year": [str(year)],
+            "month": [f"{m:02d}" for m in sorted(set(months))],
+            "day": [f"{d:02d}" for d in sorted(set(days))],
+            "time": ["00:00"],
+            "area": [NORTH, WEST, SOUTH, EAST],
+            "data_format": "netcdf",
+            "download_format": "unarchived",
+        }, target)
+        return target
+
+
+    def _maybe_unzip(path):
+        """CDS-Beta sometimes wraps the NetCDF in a zip even with download_format
+        'unarchived'. If `path` is a zip, extract the first .nc and return it."""
+        with open(path, "rb") as f:
+            if f.read(4) != b"PK\x03\x04":
+                return path
+        import zipfile
+        with zipfile.ZipFile(path) as z:
+            members = [n for n in z.namelist() if n.endswith(".nc")]
+            if not members:
+                raise RuntimeError(f"zip from CDS contains no .nc: {z.namelist()}")
+            out = tempfile.NamedTemporaryFile(suffix=".nc", delete=False).name
+            with z.open(members[0]) as src, open(out, "wb") as dst:
+                dst.write(src.read())
+        os.unlink(path)
+        return out
+
+
+    def parse_nc(path):
+        """Yield (date, region, swe_mm) from an ERA5-Land NetCDF file."""
+        import numpy as np
+        from netCDF4 import Dataset, num2date
+
+        path = _maybe_unzip(path)
+        ds = Dataset(path)
+        # locate the SWE variable (CDS NetCDF naming has drifted: 'sd' / 'swe' / full name)
+        candidates = [v for v in ds.variables if v.lower() in ("sd", "swe", "snow_depth_water_equivalent")]
+        if not candidates:
+            candidates = [v for v, var in ds.variables.items()
+                          if "snow" in getattr(var, "long_name", "").lower()
+                          and "equiv" in getattr(var, "long_name", "").lower()]
+        if not candidates:
+            ds.close()
+            raise RuntimeError(f"no SWE variable in {path}; vars={list(ds.variables)}")
+        vname = candidates[0]
+        var = ds.variables[vname]
+        units = getattr(var, "units", "").lower()
+        scale = 1000.0 if ("m of water" in units or units in ("m", "metre", "meter")) else 1.0
+
+        # time coord (named 'time' or 'valid_time' in newer CDS files)
+        tname = next((t for t in ("valid_time", "time") if t in ds.variables), None)
+        tvar = ds.variables[tname]
+        times = num2date(tvar[:], tvar.units, only_use_cftime_datetimes=False)
+
+        lats = ds.variables["latitude"][:]
+        lons = ds.variables["longitude"][:]
+        lat2d = np.asarray(lats)[:, None] * np.ones((1, len(lons)))
+        north_mask = lat2d >= SPLIT_LAT
+        south_mask = ~north_mask
+
+        arr = np.ma.filled(var[:].astype("float64"), np.nan)  # shape (time, lat, lon)
+        out = []
+        for i, t in enumerate(times):
+            d = date(t.year, t.month, t.day)
+            plane = arr[i]
+            for region, mask in (("basin-total", np.ones_like(plane, dtype=bool)),
+                                 ("north-half", north_mask), ("south-half", south_mask)):
+                vals = plane[mask]
+                vals = vals[~np.isnan(vals)]
+                if vals.size:
+                    out.append((d, region, round(float(vals.mean()) * scale, 3)))
+        ds.close()
+        return out
+
+
+    def post_rows(rows):
+        if not rows:
+            return
+        payload = [{"time": d.isoformat(), "region": r, "source": "era5land",
+                    "swe_mm": v, "swe_dep_mm": None} for d, r, v in rows]
+        for i in range(0, len(payload), 2000):
+            chunk = payload[i:i + 2000]
+            req = urllib.request.Request(
+                f"{POSTGREST}/swe_daily", data=json.dumps(chunk).encode(),
+                method="POST", headers={"Content-Type": "application/json",
+                                        "Prefer": "resolution=merge-duplicates"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                print(f"  POST /swe_daily -> HTTP {r.status} ({len(chunk)} rows)")
+
+
+    def post_locations():
+        locs = [
+            {"region": "basin-total", "name": "Ottawa River basin (bbox mean)", "kind": "basin",
+             "subbasin": None, "lat": (NORTH + SOUTH) / 2, "lon": (WEST + EAST) / 2, "source": "era5land"},
+            {"region": "north-half", "name": "Ottawa basin north of 46.7°N (bbox mean)", "kind": "subbasin",
+             "subbasin": "upper-ottawa", "lat": (NORTH + SPLIT_LAT) / 2, "lon": (WEST + EAST) / 2, "source": "era5land"},
+            {"region": "south-half", "name": "Ottawa basin south of 46.7°N (bbox mean)", "kind": "subbasin",
+             "subbasin": "lower-mainstem", "lat": (SPLIT_LAT + SOUTH) / 2, "lon": (WEST + EAST) / 2, "source": "era5land"},
+        ]
+        req = urllib.request.Request(f"{POSTGREST}/swe_locations", data=json.dumps(locs).encode(),
+                                     method="POST", headers={"Content-Type": "application/json",
+                                                             "Prefer": "resolution=merge-duplicates"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            print(f"  POST /swe_locations -> HTTP {r.status} ({len(locs)} rows)")
+
+
+    def main():
+        write_cdsapirc()
+        import cdsapi
+        client = cdsapi.Client()
+
+        start_env, end_env = os.environ.get("ERA5_START"), os.environ.get("ERA5_END")
+        if start_env and end_env:
+            start = date.fromisoformat(start_env)
+            end = date.fromisoformat(end_env)
+            mode = "backfill"
+        else:
+            # ERA5-Land lags ~5 days; pull a generous trailing window
+            end = datetime.now(timezone.utc).date() - timedelta(days=6)
+            start = end - timedelta(days=LOOKBACK_DAYS)
+            mode = "rolling"
+        print(f"ERA5-Land SWE ingest [{mode}]: {start} .. {end}  bbox N{NORTH} W{WEST} S{SOUTH} E{EAST}")
+
+        # group requested days by calendar year so a big backfill is chunked/resumable
+        by_year = {}
+        for d in day_range(start, end):
+            by_year.setdefault(d.year, []).append(d)
+
+        total = 0
+        for year in sorted(by_year):
+            days = by_year[year]
+            months = {d.month for d in days}
+            # ERA5-Land is happy with the full day-of-month list even if some
+            # (month, day) combos don't exist; it just returns the valid ones.
+            dom = {d.day for d in days}
+            print(f"  year {year}: {len(days)} days ({min(days)}..{max(days)})")
+            try:
+                nc = fetch_block(client, year, months, dom)
+            except Exception as e:
+                msg = str(e)
+                if "403" in msg or "licence" in msg.lower() or "license" in msg.lower():
+                    print("  -> 403 / licence not accepted. Accept the ERA5-Land licence on the "
+                          "CDS website (dataset 'ERA5-Land hourly data from 1950 to present' -> Download "
+                          "-> tick the licence), then re-run.", file=sys.stderr)
+                    sys.exit(3)
+                print(f"  -> retrieve failed for {year}: {e}", file=sys.stderr)
+                continue
+            try:
+                rows = [(d, r, v) for (d, r, v) in parse_nc(nc) if start <= d <= end]
+            finally:
+                try:
+                    os.unlink(nc)
+                except OSError:
+                    pass
+            post_rows(rows)
+            total += len(rows)
+
+        if total:
+            post_locations()
+        print(f"Done: {total} swe_daily rows (source=era5land).")
+        if total == 0:
+            sys.exit(1)
+
+
+    if __name__ == "__main__":
+        main()
+
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: swe-caldas-ingest
+  namespace: freshet
+spec:
+  # ECCC GeoMet CaLDAS-NSRPS 2.5 km operational SWE analysis, sampled at named
+  # basin points by WMS GetFeatureInfo. No auth. Current-analysis only -> the
+  # archive accumulates forward from when this cron starts.
+  schedule: "13 14 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 3600
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: ingest
+              image: python:3.12-alpine
+              command: ["python", "/app/caldas_ingest.py"]
+              env:
+                - name: POSTGREST_URL
+                  value: "http://postgrest.freshet.svc.cluster.local:3000"
+              volumeMounts:
+                - name: script
+                  mountPath: /app
+                  readOnly: true
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits:   { cpu: 300m, memory: 128Mi }
+          volumes:
+            - name: script
+              configMap: { name: swe-caldas-ingest-script }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: swe-era5-ingest
+  namespace: freshet
+spec:
+  # Copernicus ERA5-Land snow_depth_water_equivalent over an Ottawa-basin bbox,
+  # daily snapshot -> basin/north/south means. History back to 1950. Needs a CDS
+  # Personal Access Token in timescaledb-credentials/CDS_API_KEY and the
+  # ERA5-Land licence accepted once on the CDS website.
+  #
+  # One-shot 1950 -> present backfill: create a Job from this CronJob and add
+  #   ERA5_START=1950-01-01  ERA5_END=2024-12-31  to the container env, and bump
+  #   .spec.activeDeadlineSeconds (it fetches year-by-year, so a partial run is
+  #   resumable — rerun with a later ERA5_START).
+  schedule: "23 15 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 7200
+      ttlSecondsAfterFinished: 3600
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: ingest
+              image: python:3.12-slim
+              command:
+                - sh
+                - -c
+                - >-
+                  pip install --no-cache-dir --quiet 'cdsapi>=0.7.4' 'netCDF4>=1.6' 'numpy>=1.26'
+                  && python /app/era5_ingest.py
+              env:
+                - name: POSTGREST_URL
+                  value: "http://postgrest.freshet.svc.cluster.local:3000"
+                - name: CDS_API_URL
+                  value: "https://cds.climate.copernicus.eu/api"
+                - name: CDS_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: timescaledb-credentials
+                      key: CDS_API_KEY
+                - name: ERA5_LOOKBACK_DAYS
+                  value: "14"
+              volumeMounts:
+                - name: script
+                  mountPath: /app
+                  readOnly: true
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits:   { cpu: 1, memory: 768Mi }
+          volumes:
+            - name: script
+              configMap: { name: swe-era5-ingest-script }
+---
+# Script ConfigMap — kept in sync with ingesters/swe-ingest/nbmca_ingest.py.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nbmca-ingest-script
+  namespace: freshet
+data:
+  nbmca_ingest.py: |
+    """
+    NBMCA snow-survey ingester (North Bay-Mattawa Conservation Authority).
+
+    Field crews measure snow depth and snow water equivalent (SWE) at three snow
+    courses, twice a month from mid-November to mid-May (plus extra surveys in
+    March and April). Each course is the average of ten cores. With Hydro-Québec's
+    automatic stations (hq-ingest, snow_station_readings) this is the current
+    season's ground truth: CaLDAS and ERA5-Land are models, and the CanSWE archive
+    arrives about a year late.
+
+    Each course has its own page on nbmca.ca with one table per season:
+
+        2026-2027 Survey date | Measured depth (cm) | Depth status | Measure SWE (mm) | SWE status
+        15-Dec                | 16.2                | Normal       | 16.0             | Normal
+        4-Jan                 | (blank until surveyed)
+
+    The whole table is upserted into snow_surveys on every run, so a correction on
+    their side reaches us the next day. The status columns are NBMCA's own rating
+    against that course's history ("Normal" = 25th to 75th percentile) and are
+    stored as published.
+
+    The station slugs match the CaLDAS sampling points of the same name
+    (caldas_ingest.py), which is what lets a survey be read against the model at
+    the same place on the same day.
+
+    Only the Chisholm course drains to the Ottawa (Kaibuskong -> Mattawa). Corbeil
+    (La Vase) and North Bay (Chippewa Creek) drain to Lake Nipissing.
+
+    A page whose table cannot be found, or a filled-in row that cannot be read,
+    fails the run after everything readable is stored, so the ingest alerts notice
+    a change on their side. A table with no readings yet is normal at the start of
+    a season and is not a failure.
+
+    Stdlib only. Env: POSTGREST_URL (default in-cluster service),
+    SCRAPE_USER_AGENT.
+    """
+
+    import json
+    import os
+    import re
+    import sys
+    import time as _time
+    import urllib.error
+    import urllib.request
+    from datetime import date, datetime, timezone
+    from html.parser import HTMLParser
+
+    POSTGREST = os.environ.get("POSTGREST_URL", "http://postgrest.data.svc.cluster.local:3000")
+    USER_AGENT = os.environ.get(
+        "SCRAPE_USER_AGENT",
+        "homelab-freshet-nbmca-ingest/1 (+https://github.com/aachtenberg/ottawa-river-freshet)")
+    BASE = "https://nbmca.ca/watershed-management/snow-survey"
+    SOURCE = "nbmca"
+
+    # station slug -> page slug
+    STATIONS = {
+        "chisholm":  "shirley-skinner-conservation-area-chisholm",
+        "corbeil":   "corbeil-conservation-area-east-ferris",
+        "north-bay": "north-bay-golf-and-country-club-north-bay",
+    }
+
+    MONTHS = {m: i for i, m in enumerate(
+        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+    # Deeper than any survey on record by a wide margin; a value past these is a
+    # typo on the page (a lost decimal point), not snow.
+    MAX_DEPTH_CM = 300.0
+    MAX_SWE_MM = 1000.0
+
+    # What a cell may hold when there is simply no reading.
+    BLANK = {"", "-", "\u2013", "\u2014", "n/a", "na"}
+
+
+    class TableParser(HTMLParser):
+        """Collect every table as a list of rows of cell text. A table nested in a
+        cell becomes its own table, and a cell left unclosed ends where the next
+        one starts, so neither can push a value into the wrong column."""
+
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.tables = []
+            self._open = []  # one [rows, text of the open cell or None] per open table
+
+        def _close_cell(self):
+            rows, cell = self._open[-1]
+            if cell is not None:
+                rows[-1].append(" ".join("".join(cell).split()))
+                self._open[-1][1] = None
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "table":
+                self.tables.append([])
+                self._open.append([self.tables[-1], None])
+            elif not self._open:
+                return
+            elif tag == "tr":
+                self._close_cell()
+                self._open[-1][0].append([])
+            elif tag in ("td", "th") and self._open[-1][0]:
+                self._close_cell()
+                self._open[-1][1] = []
+            elif tag == "br":
+                self.handle_data(" ")
+
+        def handle_data(self, data):
+            if self._open and self._open[-1][1] is not None:
+                self._open[-1][1].append(data)
+
+        def handle_endtag(self, tag):
+            if self._open and tag in ("td", "th", "tr", "table"):
+                self._close_cell()
+                if tag == "table":
+                    self._open.pop()
+
+
+    def number(text, limit):
+        """'16.2' -> 16.2; blank, non-numeric or out-of-range -> None."""
+        if not re.fullmatch(r"\d+(?:\.\d+)?", text):
+            return None
+        value = float(text)
+        return value if value <= limit else None
+
+
+    def survey_date(text, first_year):
+        """'15-Dec' in the 2026-2027 season -> 2026-12-15; None if unreadable.
+        July to December belong to the season's first year."""
+        m = re.fullmatch(r"(\d{1,2})[-\s]([A-Za-z]{3})[a-z]*\.?", text)
+        month = MONTHS.get(m.group(2).lower()) if m else None
+        if month is None:
+            return None
+        try:
+            return date(first_year if month >= 7 else first_year + 1, month, int(m.group(1)))
+        except ValueError:
+            return None
+
+
+    def parse_surveys(html, station, today):
+        """(rows for snow_surveys, unreadable table rows) from one course page.
+        Raises ValueError if the season table is missing or its columns are not the
+        ones we know."""
+        parser = TableParser()
+        parser.feed(html)
+        for table in parser.tables:
+            header = [c.lower() for c in table[0]] if table else []
+            season = re.match(r"(\d{4})\s*[-–]\s*(\d{4})\s+survey date", header[0]) if header else None
+            if season:
+                break
+        else:
+            raise ValueError("no season table on the page")
+        first_year = int(season.group(1))
+        if int(season.group(2)) != first_year + 1:
+            raise ValueError(f"season header is not two consecutive years: {table[0][0]!r}")
+        if not (len(header) == 5 and "depth (cm)" in header[1] and "depth status" in header[2]
+                and "swe (mm)" in header[3] and "swe status" in header[4]):
+            raise ValueError(f"unexpected columns: {table[0]!r}")
+
+        rows, unreadable = {}, []
+        for cells in table[1:]:
+            if len(cells) == 5 and cells[1].lower() in BLANK and cells[3].lower() in BLANK:
+                continue  # not surveyed yet
+            if not any(cells):
+                continue  # spacer row
+            if len(cells) != 5:
+                unreadable.append(cells)
+                continue
+            day = survey_date(cells[0], first_year)
+            depth, swe = number(cells[1], MAX_DEPTH_CM), number(cells[3], MAX_SWE_MM)
+            if (day is None or day > today
+                    or (depth is None and cells[1].lower() not in BLANK)
+                    or (swe is None and cells[3].lower() not in BLANK)):
+                unreadable.append(cells)
+            if day is None or day > today or (depth is None and swe is None):
+                continue
+            rows[day] = {
+                "time": day.isoformat(), "station": station, "source": SOURCE,
+                "depth_cm": depth, "swe_mm": swe,
+                "depth_status": cells[2] or None, "swe_status": cells[4] or None,
+            }
+        return [rows[d] for d in sorted(rows)], unreadable
+
+
+    def get(url, attempts=3):
+        """GET with a short backoff. A 4xx is a real answer and raises at once."""
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        for attempt in range(1, attempts + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=45) as r:
+                    return r.read().decode("utf-8", "replace")
+            except urllib.error.HTTPError as e:
+                if e.code < 500 or attempt == attempts:
+                    raise
+            except OSError:
+                if attempt == attempts:
+                    raise
+            _time.sleep(5 * attempt)
+
+
+    def post(rows):
+        req = urllib.request.Request(
+            f"{POSTGREST}/snow_surveys", data=json.dumps(rows).encode("utf-8"), method="POST",
+            headers={"Content-Type": "application/json", "Prefer": "resolution=merge-duplicates"},
+        )
+        with urllib.request.urlopen(req, timeout=60) as r:
+            print(f"  POST /snow_surveys -> HTTP {r.status} ({len(rows)} rows)")
+
+
+    def main():
+        today = datetime.now(timezone.utc).date()
+        rows, failed = [], []
+        for station, page in STATIONS.items():
+            try:
+                found, unreadable = parse_surveys(get(f"{BASE}/{page}/"), station, today)
+            except (OSError, ValueError) as e:
+                print(f"  {station}: FAILED ({e})", file=sys.stderr)
+                failed.append(station)
+                continue
+            for cells in unreadable:
+                print(f"  {station}: cannot read row {cells!r}", file=sys.stderr)
+            if unreadable:
+                failed.append(station)
+            latest = found[-1] if found else None
+            print(f"  {station:10s} {len(found)} surveys"
+                  + (f", latest {latest['time']}: {latest['depth_cm']} cm, {latest['swe_mm']} mm" if latest else ""))
+            rows += found
+            _time.sleep(1)
+        if rows:
+            post(rows)
+        if failed:
+            print(f"Failed: {', '.join(failed)}", file=sys.stderr)
+            sys.exit(1)
+        print(f"Done: {len(rows)} snow_surveys rows.")
+
+
+    if __name__ == "__main__":
+        main()
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nbmca-ingest
+  namespace: freshet
+spec:
+  # North Bay-Mattawa Conservation Authority snow courses, surveyed about twice a
+  # month in winter and posted that afternoon. No auth. Each run upserts the whole
+  # season table, so corrections on their side carry over.
+  schedule: "43 22 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 3600
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: ingest
+              image: python:3.12-alpine
+              command: ["python", "/app/nbmca_ingest.py"]
+              env:
+                - name: POSTGREST_URL
+                  value: "http://postgrest.freshet.svc.cluster.local:3000"
+              volumeMounts:
+                - name: script
+                  mountPath: /app
+                  readOnly: true
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits:   { cpu: 300m, memory: 128Mi }
+          volumes:
+            - name: script
+              configMap: { name: nbmca-ingest-script }

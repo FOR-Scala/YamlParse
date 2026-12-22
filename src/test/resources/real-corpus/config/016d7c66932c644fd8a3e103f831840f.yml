@@ -1,0 +1,37 @@
+---
+DFE_SIGN_IN_API_CLIENT_ID: teacherpayments
+DFE_SIGN_IN_API_ENDPOINT: https://api.signin.education.gov.uk
+DFE_SIGN_IN_IDENTIFIER: teacherpayments
+DFE_SIGN_IN_ISSUER: https://oidc.signin.education.gov.uk:443
+DFE_SIGN_IN_REDIRECT_BASE_URL: https://www.claim-additional-teaching-payment.service.gov.uk
+
+DFE_SIGN_IN_INTERNAL_CLIENT_ID: teacherpaymentsadmin
+
+ONELOGIN_SIGN_IN_ISSUER: https://oidc.account.gov.uk/
+ONELOGIN_REDIRECT_BASE_URL: https://www.claim-additional-teaching-payment.service.gov.uk
+ONELOGIN_DID_URL: https://identity.account.gov.uk/.well-known/did.json
+ONELOGIN_JWKS_URL: https://oidc.account.gov.uk/.well-known/jwks.json
+
+BYPASS_TEACHER_AUTH: false
+TEACHER_AUTH_ISSUER: https://authorise-access-to-a-teaching-record.education.gov.uk/
+TEACHER_AUTH_JWKS_URI: https://authorise-access-to-a-teaching-record.education.gov.uk/.well-known/jwks
+
+TEACHER_AUTH_SCHOOL_CLIENT_ID: tri
+
+DQT_API_URL: https://teacher-qualifications-api.education.gov.uk/v3/
+DQT_BASE_URL: https://api-customerengagement.platform.education.gov.uk/dqt-crm/v1/
+
+HMRC_API_BASE_URL: https://api.service.hmrc.gov.uk
+HMRC_API_BANK_VALIDATION_ENABLED: true
+
+ORDNANCE_SURVEY_API_BASE_URL: https://api.os.uk
+
+TID_BASE_URL: https://claim-additional-teaching-payment.service.gov.uk/targeted-retention-incentive-payments/claim
+TID_SIGN_IN_API_ENDPOINT: https://teaching-identity.education.gov.uk/
+TID_SIGN_IN_CLIENT_ID: claim
+TID_SIGN_IN_ISSUER: https://teaching-identity.education.gov.uk/
+
+GOVUK_APP_DOMAIN: ""
+GOVUK_WEBSITE_ROOT: ""
+
+SENTRY_ENVIRONMENT: "production"

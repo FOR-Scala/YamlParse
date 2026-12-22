@@ -1,0 +1,234 @@
+fetch-agent-binaries-node:
+  tags: ["arch:amd64"]
+  image: registry.ddbuild.io/images/docker:24.0.5
+  rules:
+    - if: $RUNTIME == "node" && $AGENT_JOB_URL
+  stage: build
+  script:
+    - apt-get update && apt-get install -y curl unzip
+    # Validate AGENT_JOB_URL up-front. CI variables are member-supplied, but
+    # this is a public repo and the value flows into a curl URL — fail fast on
+    # anything that isn't a recognized datadog-agent job URL.
+    - |
+      if [[ ! "$AGENT_JOB_URL" =~ ^https://gitlab\.ddbuild\.io/DataDog/datadog-agent/-/jobs/([0-9]+)$ ]]; then
+        echo "AGENT_JOB_URL '$AGENT_JOB_URL' is not a valid DataDog/datadog-agent job URL"; exit 1
+      fi
+    - JOB_ID="${BASH_REMATCH[1]}"
+    # gitlab_pat is a GitLab personal access token with `read_api` scope on
+    # gitlab.ddbuild.io, minted by an account that's a member of
+    # DataDog/datadog-agent. Needed to read cross-project artifacts since
+    # CI_JOB_TOKEN is not allowlisted by the agent project. Rotate when expired.
+    - export GITLAB_PAT=$(vault kv get -field="gitlab_pat" kv/k8s/gitlab-runner/datadog-aas-extension/secret)
+    - mkdir -p node/downloads
+    - echo "Fetching agent artifact from $AGENT_JOB_URL"
+    - curl -fsSL -H "PRIVATE-TOKEN:$GITLAB_PAT" -o /tmp/bulk.zip "https://gitlab.ddbuild.io/api/v4/projects/DataDog%2Fdatadog-agent/jobs/$JOB_ID/artifacts"
+    - unzip -qo /tmp/bulk.zip -d /tmp/bulk
+    - find /tmp/bulk -name 'agent-binaries-*-x86_64.zip' -print -exec cp {} node/downloads/agent.zip \;
+    - test -s node/downloads/agent.zip
+    - ls -lh node/downloads/agent.zip
+  artifacts:
+    expire_in: 1 day
+    paths:
+      - node/downloads/agent.zip
+
+build-agent-process-manager-module:
+  tags: ["windows-v2:2022"]
+  rules:
+    - if: $RUNTIME == "node"
+  stage: build
+  variables:
+    CI_IMAGE_WIN_LTSC2022_X64_SUFFIX: ""
+    ARCH: "x64"
+  script:
+    - >
+      $coreimg = (((iwr -UseBasicParsing -DisableKeepAlive https://raw.githubusercontent.com/DataDog/datadog-agent/main/.gitlab-ci.yml).content  -split "`n"| select-string "CI_IMAGE_WIN_LTSC2022_X64:") -split ":")[1].Trim();
+      $Env:CI_IMAGE_WIN_LTSC2022_X64 = $coreimg;
+      docker run
+      --rm
+      -v "$(Get-Location):c:\mnt"
+      registry.ddbuild.io/ci/datadog-agent-buildimages/windows_ltsc2022_${Env:ARCH}${Env:CI_IMAGE_WIN_LTSC2022_X64_SUFFIX}:${Env:CI_IMAGE_WIN_LTSC2022_X64}
+      powershell -Command c:\mnt\node\scripts\buildAgentProcessManagerModule.bat
+  artifacts:
+    expire_in: 1 weeks
+    paths:
+      - node\AgentProcessManager\x64\Release\AgentProcessManager.dll
+      - node\AgentProcessManager\Release\AgentProcessManager.dll
+
+build-process-manager:
+  tags: ["arch:amd64"]
+  image: registry.ddbuild.io/images/mirror/rust:1.73
+  rules:
+    - if: $RUNTIME == "node"
+  stage: build
+  script:
+    - apt-get update
+    - apt-get install -y mingw-w64
+    - rustup target add x86_64-pc-windows-gnu
+    - cargo build --manifest-path=node/process_manager/Cargo.toml --release --target=x86_64-pc-windows-gnu
+  artifacts:
+    expire_in: 1 weeks
+    paths:
+      - node/process_manager/target/x86_64-pc-windows-gnu/release/process_manager.exe
+
+sign-files:
+  tags: ["windows-v2:2022"]
+  rules:
+    - if: $RUNTIME == "node"
+  stage: build
+  needs:
+    - build-agent-process-manager-module
+    - build-process-manager
+  variables:
+    CI_IMAGE_WIN_LTSC2022_X64_SUFFIX: ""
+    ARCH: "x64"
+  # used by signFiles.bat to get the AWS credentials of the job's CI Identity
+  id_tokens:
+    CI_IDENTITIES_GITLAB_ID_TOKEN:
+      aud: ci-identities
+  script:
+    - >
+      $coreimg = (((iwr -UseBasicParsing -DisableKeepAlive https://raw.githubusercontent.com/DataDog/datadog-agent/main/.gitlab-ci.yml).content  -split "`n"| select-string "CI_IMAGE_WIN_LTSC2022_X64:") -split ":")[1].Trim();
+      $Env:CI_IMAGE_WIN_LTSC2022_X64 = $coreimg;
+      docker run
+      --rm
+      -v "$(Get-Location):c:\mnt"
+      -e AWS_NETWORKING=true
+      -e CI_IDENTITIES_GITLAB_ID_TOKEN
+      -e CI_JOB_ID
+      -e CI_PROJECT_NAME
+      -e CI_JOB_NAME_SLUG
+      registry.ddbuild.io/ci/datadog-agent-buildimages/windows_ltsc2022_${Env:ARCH}${Env:CI_IMAGE_WIN_LTSC2022_X64_SUFFIX}:${Env:CI_IMAGE_WIN_LTSC2022_X64}
+      powershell -Command c:\mnt\node\scripts\signFiles.bat
+  artifacts:
+    expire_in: 1 weeks
+    paths:
+      - node\AgentProcessManager\x64\Release\AgentProcessManager.dll
+      - node\AgentProcessManager\Release\AgentProcessManager.dll
+      - node\process_manager\target\x86_64-pc-windows-gnu\release\process_manager.exe
+
+build-nuget-packages-node:
+  tags: ["arch:amd64"]
+  image: registry.ddbuild.io/images/mirror/dotnet:sdk-8.0.100-1
+  rules:
+    - if: $RUNTIME == "node"
+  stage: build
+  needs:
+    - sign-files
+    - job: fetch-agent-binaries-node
+      optional: true
+      artifacts: true
+  script:
+    - apt-get update
+    - apt-get install -y jq rsync unzip
+    - curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+    - export NVM_DIR="$HOME/.nvm"
+    - '[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"'
+    - nvm install 20.11.0
+    - mkdir node/src/win-x64 node/src/win-x86
+    - cp node/AgentProcessManager/x64/Release/AgentProcessManager.dll node/src/win-x64/AgentProcessManager.dll
+    - cp node/AgentProcessManager/Release/AgentProcessManager.dll node/src/win-x86/AgentProcessManager.dll
+    - . ./node/scripts/set-versions.sh # run in current shell so exported environment variables can be used
+    - |
+      cat <<EOF > versions.env
+      RELEASE_VERSION=${RELEASE_VERSION}
+      DEVELOPMENT_VERSION=${DEVELOPMENT_VERSION}
+      EOF
+    - bash ./node/scripts/build-packages.sh
+  artifacts:
+    expire_in: 1 weeks
+    paths:
+      - package
+    reports:
+      dotenv: versions.env
+
+push-nuget-package-node-dev:
+  tags: ["arch:amd64"]
+  image: registry.ddbuild.io/images/mirror/dotnet:sdk-8.0.100-1
+  rules:
+    - if: $RUNTIME == "node"
+  stage: test
+  needs:
+    - build-nuget-packages-node
+  script:
+    - apt-get update
+    - apt-get install -y awscli
+    - export AZ_PAT=$(aws ssm get-parameter --region us-east-1 --name ci.datadog-aas-extension.azure-personal-access-token --with-decryption --query "Parameter.Value" --out text)
+    - dotnet nuget add source https://pkgs.dev.azure.com/datadoghq/dd-trace-js/_packaging/Public_Feed_Node/nuget/v3/index.json --name Public_Feed_Node --username any_string --password $AZ_PAT --store-password-in-clear-text
+    - dotnet nuget push package/DevelopmentVerification.DdNode.Apm.${DEVELOPMENT_VERSION}.nupkg --source Public_Feed_Node --api-key any_string
+
+update-self-monitoring-node-dev:
+  rules:
+    - if: $RUNTIME == "node"
+  stage: test
+  needs:
+    - push-nuget-package-node-dev
+  variables:
+    AAS_EXTENSION_ONLY: "true"
+    AAS_EXTENSION_TYPE: "dev"
+    ENVIRONMENT: "rc"
+  trigger:
+    project: ddoghq/serverless-init-self-monitoring
+    branch: $SELF_MONITORING_BRANCH
+    strategy: depend
+
+create-github-release-node:
+  tags: ["arch:amd64"]
+  image: registry.ddbuild.io/images/docker:24.0.5
+  rules:
+    - if: $RUNTIME == "node" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  stage: deploy
+  needs:
+    - build-nuget-packages-node
+    - update-self-monitoring-node-dev
+  when: manual
+  script:
+    - apt-get update && apt-get install gh -y
+    - source .gitlab/scripts/get_secrets.sh
+    - export LATEST_TAG=$(gh release list --repo DataDog/datadog-aas-extension --exclude-drafts --exclude-pre-releases --json tagName --jq '.[] | select(.tagName | contains("node")) | .tagName' --order desc | head -n 1)
+    - export TRACER_VERSION=$(grep -o 'TRACER_VERSION="[0-9.]*"' node/scripts/build-packages.sh | awk -F '=' '{print $2}' | tr -d '"')
+    - export AGENT_VERSION=$(grep -o 'AGENT_VERSION="[0-9.]*"' node/scripts/build-packages.sh | awk -F '=' '{print $2}' | tr -d '"')
+    - |
+      cat <<EOF > release-notes.md
+      ## Versions included
+      [Node.js Tracer v${TRACER_VERSION}](https://github.com/DataDog/dd-trace-js/releases/tag/v${TRACER_VERSION})
+      [Datadog Agent v${AGENT_VERSION}](https://github.com/DataDog/datadog-agent/releases/tag/${AGENT_VERSION})
+      Hosted on [Nuget](https://www.nuget.org/packages/Datadog.AzureAppServices.Node.Apm/${RELEASE_VERSION})
+      [Site Extension Documentation](https://docs.datadoghq.com/serverless/azure_app_services/)
+      EOF
+    - |
+      if [ -z "$LATEST_TAG" ]; then
+        gh release create node-v${RELEASE_VERSION} --draft --repo DataDog/datadog-aas-extension --title node-v${RELEASE_VERSION} --notes-file release-notes.md
+      else
+        gh release create node-v${RELEASE_VERSION} --draft --repo DataDog/datadog-aas-extension --generate-notes --notes-start-tag $LATEST_TAG --notes-file release-notes.md
+      fi
+
+push-nuget-package-node-prod:
+  tags: ["arch:amd64"]
+  image: registry.ddbuild.io/images/mirror/dotnet:sdk-8.0.100-1
+  rules:
+    - if: $RUNTIME == "node" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  stage: deploy
+  needs:
+    - build-nuget-packages-node
+    - create-github-release-node
+  script:
+    - apt-get update
+    - apt-get install -y awscli
+    - export NUGET_API_KEY=$(aws ssm get-parameter --region us-east-1 --name ci.datadog-aas-extension.nuget-api-key --with-decryption --query "Parameter.Value" --out text)
+    - dotnet nuget push package/Datadog.AzureAppServices.Node.Apm.${RELEASE_VERSION}.nupkg --source https://api.nuget.org/v3/index.json --api-key $NUGET_API_KEY
+
+update-self-monitoring-node-prod:
+  rules:
+    - if: $RUNTIME == "node" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  stage: deploy
+  needs:
+    - push-nuget-package-node-prod
+  when: manual # Need to wait about 15 minutes for nuget package to be indexed before updating self monitoring apps
+  variables:
+    AAS_EXTENSION_ONLY: "true"
+    AAS_EXTENSION_TYPE: "prod"
+    ENVIRONMENT: "prod"
+  trigger:
+    project: ddoghq/serverless-init-self-monitoring
+    branch: $SELF_MONITORING_BRANCH
+    strategy: depend

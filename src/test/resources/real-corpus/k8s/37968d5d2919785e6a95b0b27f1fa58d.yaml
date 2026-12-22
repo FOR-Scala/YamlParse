@@ -1,0 +1,287 @@
+# Kramio Helm chart (plan U2.16). Guide: docs/guides/kubernetes.md.
+#
+# Minimum to install: `domain`, `shopDomain` and the secrets (in `secrets` or in your own
+# Secret named by `secrets.existingSecret`). Defaults run everything in the cluster, each
+# data service with one replica: good for a small shop, a demo or a test. For production
+# at scale use managed services: set `<service>.enabled: false` and the `external*` values.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# --- Public names --------------------------------------------------------------------------
+
+# Panel host (merchant panel, full API, Keycloak under /auth), e.g. app.example.com.
+domain: ""
+# Storefront host, e.g. shop.example.com.
+shopDomain: ""
+# Let's Encrypt account: expiry notices go here.
+acmeEmail: admin@example.com
+# Stores' own domains (plan U3.12) point here with a CNAME. Empty: shopDomain.
+customDomainTarget: ""
+
+# --- Images ---------------------------------------------------------------------------------
+
+# Django API, Celery worker, Celery beat and the migration Job.
+backendImage:
+  repository: ghcr.io/vadym-yarmoshuk/kramio-backend
+  # Empty: the chart's appVersion. `edge` follows main.
+  tag: ""
+  pullPolicy: IfNotPresent
+# Caddy with the built panel and storefront (deploy/web).
+webImage:
+  repository: ghcr.io/vadym-yarmoshuk/kramio-web
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# --- Secrets --------------------------------------------------------------------------------
+
+# Values here go into a Secret made by the chart. With `existingSecret` the chart makes no
+# Secret and reads the same keys (in brackets) from yours, for example from External
+# Secrets or Sealed Secrets. Passwords that go into a URL (PostgreSQL, RabbitMQ) must be
+# URL-safe: letters, digits, `-`, `_`, `.`, `~`.
+secrets:
+  existingSecret: ""
+  # [DJANGO_SECRET_KEY] at least 50 random characters.
+  djangoSecretKey: ""
+  # [OIDC_CLIENT_SECRET] the panel client of the commerce-platform realm.
+  oidcClientSecret: ""
+  # [BUYER_OIDC_CLIENT_SECRET] the storefront client of the kramio-buyers realm.
+  buyerOidcClientSecret: ""
+  # [POSTGRES_PASSWORD] the app's database user.
+  postgresPassword: ""
+  # [RABBITMQ_PASSWORD] in-cluster RabbitMQ only. External broker: [CELERY_BROKER_URL].
+  rabbitmqPassword: ""
+  # [OBJECT_STORAGE_ACCESS_KEY] and [OBJECT_STORAGE_SECRET_KEY]
+  storageAccessKey: ""
+  storageSecretKey: ""
+  # [KEYCLOAK_DB_PASSWORD] and [KEYCLOAK_ADMIN_PASSWORD] in-cluster Keycloak only. Only
+  # the Keycloak and PostgreSQL pods read them.
+  keycloakDbPassword: ""
+  keycloakAdminPassword: ""
+  # Optional:
+  # [EMAIL_HOST_PASSWORD] SMTP password.
+  emailHostPassword: ""
+  # [METRICS_TOKEN] /api/metrics for Prometheus (plan U2.4), at least 32 characters.
+  metricsToken: ""
+  # [SENTRY_DSN] error reporting to Sentry or GlitchTip (plan U2.3).
+  sentryDsn: ""
+  # [CELERY_BROKER_URL] with `rabbitmq.enabled: false`, e.g. amqps://user:pass@host:5671/vhost
+  brokerUrl: ""
+  # [REDIS_URL] with `valkey.enabled: false`, e.g. rediss://:pass@host:6379/0
+  cacheUrl: ""
+
+# --- Application settings (environment of the backend, worker, beat and migrations) ---------
+
+config:
+  appName: Kramio
+  # Language of emails to merchants: en or pl.
+  panelEmailLanguage: en
+  # Buyer accounts in the storefront (realm kramio-buyers, plan U3.9).
+  buyerAccounts: true
+  # Python modules that extend the Core (docs/extensions.md), comma-separated.
+  extensions: ""
+  logLevel: INFO
+  email:
+    # Empty: the in-cluster Mailpit when `mailpit.enabled`, else nothing is sent.
+    host: ""
+    port: 587
+    user: ""
+    useTls: true
+    from: "Kramio <no-reply@example.com>"
+  sentry:
+    environment: production
+  # Tracing over OTLP (plan U2.5): off when the endpoint is empty.
+  otel:
+    endpoint: ""
+    sampler: parentbased_traceidratio
+    samplerArg: "0.1"
+
+# More environment variables for the backend, worker, beat and migrations, for example
+# provider keys of an extension. Kubernetes `env` entries (value or valueFrom).
+extraEnv: []
+# Whole ConfigMaps or Secrets as environment variables (Kubernetes `envFrom` entries).
+extraEnvFrom: []
+
+# --- Workloads ------------------------------------------------------------------------------
+
+backend:
+  replicas: 2
+  gunicornWorkers: 3
+  resources:
+    requests: { cpu: 100m, memory: 384Mi }
+    limits: { memory: 640Mi }
+  autoscaling:
+    # Needs metrics-server in the cluster.
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+worker:
+  replicas: 1
+  concurrency: 2
+  queues: commerce.default,commerce.outbox,commerce.notifications
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 512Mi }
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 80
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Celery beat: always one replica (two would send every scheduled task twice).
+beat:
+  resources:
+    requests: { cpu: 10m, memory: 128Mi }
+    limits: { memory: 192Mi }
+
+# One Job per Helm revision: `migrate` and the default permission groups. The backend,
+# worker and beat wait for it (init container `migrate --check`).
+migrations:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+# Caddy: TLS, the built apps and the only public entrance.
+web:
+  # Caddy keeps certificates on the volume. More than one replica needs a ReadWriteMany
+  # volume (all replicas share the certificates).
+  replicas: 1
+  service:
+    # LoadBalancer on a cloud; NodePort or ClusterIP (with port-forward) elsewhere.
+    type: LoadBalancer
+    annotations: {}
+    # Local: keep the client's address (X-Forwarded-For) on cloud load balancers.
+    externalTrafficPolicy: Local
+    nodePorts: { http: "", https: "" }
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { memory: 128Mi }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# --- Data services in the cluster (one replica each) ----------------------------------------
+
+postgresql:
+  enabled: true
+  image: postgres:18.7
+  database: kramio
+  username: kramio
+  persistence: { size: 10Gi, storageClass: "" }
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+# With `postgresql.enabled: false`.
+externalDatabase:
+  host: ""
+  port: 5432
+  database: kramio
+  username: kramio
+
+rabbitmq:
+  enabled: true
+  image: rabbitmq:4.4.1-alpine
+  username: kramio
+  persistence: { size: 2Gi, storageClass: "" }
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 384Mi }
+
+valkey:
+  enabled: true
+  image: valkey/valkey:9.2.0-alpine
+  maxmemory: 64mb
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 96Mi }
+
+# S3-compatible storage for uploaded files (RustFS).
+objectStorage:
+  enabled: true
+  image: rustfs/rustfs:1.0.6
+  bucket: kramio-private
+  persistence: { size: 20Gi, storageClass: "" }
+  resources:
+    requests: { cpu: 25m, memory: 128Mi }
+    limits: { memory: 256Mi }
+# With `objectStorage.enabled: false`: AWS S3 or another S3-compatible service.
+externalObjectStorage:
+  endpointUrl: ""
+  bucket: ""
+  region: us-east-1
+
+keycloak:
+  enabled: true
+  image: quay.io/keycloak/keycloak:26.8.2
+  adminUser: admin
+  realmDisplayName: Kramio
+  buyerRealmDisplayName: Shop accounts
+  # The admin console is not public: `kubectl port-forward svc/<release>-keycloak 8081:8080`,
+  # then this address.
+  adminUrl: http://127.0.0.1:8081/auth
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 896Mi }
+  # The Keycloak database. Empty host: the in-cluster PostgreSQL.
+  database:
+    host: ""
+    port: 5432
+    name: keycloak
+    username: keycloak
+# With `keycloak.enabled: false`: your Keycloak with both realms imported
+# (files/keycloak in this chart).
+externalKeycloak:
+  # The panel realm's issuer, e.g. https://id.example.com/realms/commerce-platform
+  issuer: ""
+  # Base URL the backend uses inside the cluster, e.g. https://id.example.com
+  internalUrl: ""
+  # host:port Caddy proxies /auth/* on the panel host to. Empty: /auth/* answers 502.
+  address: ""
+
+# Catches all mail (demo, test). Not public: `kubectl port-forward svc/<release>-mailpit 8025`.
+mailpit:
+  enabled: false
+  image: axllent/mailpit:v1.34.0
+
+# --- Cluster ------------------------------------------------------------------------------
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Ingress rules: the data services, Keycloak and the backend accept connections only from
+# the Kramio pods that use them; only Caddy is open. Needs a CNI that enforces them.
+networkPolicy:
+  enabled: true
+  # Who may read the metrics (backend /api/metrics, Caddy :2020), e.g. Prometheus:
+  # a list of NetworkPolicy `from` peers.
+  metricsFrom: []
+
+podAnnotations: {}
+podLabels: {}
+
+# `helm test`: requests through the public Service.
+tests:
+  # Also check that the network rules stop a pod that is not Caddy. Turn off where the
+  # CNI does not enforce NetworkPolicy.
+  networkPolicy: true

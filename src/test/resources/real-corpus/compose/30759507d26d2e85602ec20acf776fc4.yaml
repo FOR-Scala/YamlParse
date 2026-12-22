@@ -1,0 +1,77 @@
+---
+services:
+  alloy:
+    image: docker.io/grafana/alloy:v1.23.0
+    restart: always
+    container_name: alloy
+    hostname: 205hlab-ubuntu
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - run
+      - /etc/alloy/alloy.d/
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - --stability.level=generally-available
+    environment:
+      - TZ=${TZ:-UTC}
+      - DOCKHAND_API_KEY=${DOCKHAND_API_KEY:?DOCKHAND_API_KEY Not defined}
+      - HASS_API_TOKEN=${HASS_API_TOKEN:?HASS_API_TOKEN Not defined}
+      - HAOS_EXPORTER_USER=${HAOS_EXPORTER_USER:?HAOS_EXPORTER_USER Not defined}
+      - HAOS_EXPORTER_PASSWORD=${HAOS_EXPORTER_PASSWORD:?HAOS_EXPORTER_PASSWORD Not defined}
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 1G
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+        compress: "true"
+    volumes:
+      - ${ALLOY_CONFIG_DIR:?ALLOY_CONFIG_DIR Not defined}:/etc/alloy/alloy.d:ro
+      - alloy_data:/var/lib/alloy/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ${TRAEFIK_LOGS_DIR:?TRAEFIK_LOGS_DIR Not defined}:/var/log/traefik:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+    networks:
+      - monitoring_network
+      - traefik_network
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/12345 && printf 'GET /-/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q '200 OK'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik_network
+      - traefik.http.services.alloy_web.loadBalancer.server.port=12345
+      - traefik.http.routers.alloy_http.service=alloy_web
+      - "traefik.http.routers.alloy_http.rule=Host(`alloy.internal.${FQDN:?FQDN Not defined}`)"
+      - traefik.http.routers.alloy_http.entrypoints=web
+      - traefik.http.routers.alloy_https.service=alloy_web
+      - "traefik.http.routers.alloy_https.rule=Host(`alloy.internal.${FQDN:?FQDN Not defined}`)"
+      - traefik.http.routers.alloy_https.entrypoints=websecure
+      - traefik.http.routers.alloy_https.tls=true
+      - traefik.http.routers.alloy_https.tls.certresolver=cloudflare
+      - traefik.http.routers.alloy_https.middlewares=authentik@docker
+
+networks:
+  monitoring_network:
+    external: true
+  traefik_network:
+    external: true
+
+volumes:
+  alloy_data:
+    name: alloy-data
+    driver: local

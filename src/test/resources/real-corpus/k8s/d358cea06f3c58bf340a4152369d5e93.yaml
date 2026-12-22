@@ -1,0 +1,321 @@
+apiVersion: v1
+entries:
+  bazarr:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.882933+10:00"
+    description: Bazarr is a companion application to Sonarr and Radarr. It manages
+      and downloads subtitles based on your requirements.
+    digest: c3898c997f82059da8b76a5b8c9e2e47524962f669859d56c5f7273d48cf0cd0
+    home: https://github.com/aldoborrero/k8s-usenet/tree/master/bazarr
+    icon: https://www.bazarr.media/assets/img/logo.png
+    keywords:
+    - bazarr
+    - usenet
+    - bittorrent
+    name: bazarr
+    sources:
+    - https://hub.docker.com/r/linuxserver/bazarr/
+    - https://github.com/morpheus65535/bazarr
+    type: application
+    urls:
+    - bazarr-1.0.0.tgz
+    version: 1.0.0
+  couchpotato:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.887447+10:00"
+    description: Automatic Movie Downloading via NZBs & Torrents
+    digest: 90aa7b634f9024db945713a9e75d1478aa474ac8bf6168bd9830d76bc17a1187
+    home: https://github.com/aldoborrero/k8s-usenet/tree/master/couchpotato
+    icon: https://avatars3.githubusercontent.com/u/25025331?s=400&v=4
+    keywords:
+    - couchpotato
+    - usenet
+    - bittorrent
+    name: couchpotato
+    sources:
+    - https://hub.docker.com/r/linuxserver/couchpotato/
+    - https://github.com/couchpotato/couchpotato/
+    type: application
+    urls:
+    - couchpotato-1.0.0.tgz
+    version: 1.0.0
+  headphones:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.888715+10:00"
+    description: Headphones is an automatic music downloader for SABnzbd
+    digest: 1202b1ca465676683667dd046eb36a2f5f4effb90c9453be51084735be1f6835
+    home: https://github.com/aldoborrero/k8s-usenet/tree/master/headphones
+    icon: https://github.com/rembo10/headphones/raw/master/data/images/headphoneslogo.png
+    keywords:
+    - headphones
+    - usenet
+    - bittorrent
+    name: headphones
+    sources:
+    - https://hub.docker.com/r/linuxserver/headphones/
+    - https://github.com/rembo10/headphones
+    type: application
+    urls:
+    - headphones-1.0.0.tgz
+    version: 1.0.0
+  jackett:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.889795+10:00"
+    description: API Support for your favorite torrent trackers.
+    digest: 47c81e838ec95ba08fffb0b03cd9220fc5fe0e6ff4818650810d886624a26e22
+    home: https://github.com/aldoborrero/k8s-usenet/tree/master/jackett
+    keywords:
+    - jackett
+    - usenet
+    - bittorrent
+    name: jackett
+    sources:
+    - https://hub.docker.com/r/linuxserver/jackett/
+    - https://github.com/Jackett/Jackett
+    type: application
+    urls:
+    - jackett-1.0.0.tgz
+    version: 1.0.0
+  lazylibrarian:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.890837+10:00"
+    description: LazyLibrarian is a SickBeard, CouchPotato, Headphones-like application
+      for ebooks, audiobooks and magazines
+    digest: 6fd1a1404c006af7a357a82c10cbda1144f16f8c7f0afa8e851f971067c4bc98
+    home: https://github.com/aldoborrero/k8s-usenet/tree/master/lazylibrarian
+    icon: https://raw.githubusercontent.com/linuxserver/docker-templates/master/linuxserver.io/img/lazylibrarian-icon.png
+    keywords:
+    - lazylibrarian
+    - usenet
+    - bittorrent
+    name: lazylibrarian
+    sources:
+    - https://hub.docker.com/r/linuxserver/lazylibrarian/
+    - https://gitlab.com/LazyLibrarian/LazyLibrarian
+    type: application
+    urls:
+    - lazylibrarian-1.0.0.tgz
+    version: 1.0.0
+  lidarr:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.891841+10:00"
+    description: Looks and smells like Sonarr but made for music.
+    digest: b3bf439592d39cd56109cbf27d86102407d26d8993dda64ad5350b123035becf
+    home: https://github.com/aldoborrero/k8s-usenet/tree/master/lidarr
+    icon: https://avatars1.githubusercontent.com/u/28475832?s=200&v=4
+    keywords:
+    - lidarr
+    - usenet
+    - bittorrent
+    name: lidarr
+    sources:
+    - https://hub.docker.com/r/linuxserver/lidarr/
+    - https://github.com/lidarr/Lidarr
+    type: application
+    urls:
+    - lidarr-1.0.0.tgz
+    version: 1.0.0
+  medusa:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.892838+10:00"
+    description: Automatic Video Library Manager for TV Shows. It watches for new
+      episodes of your favorite shows, and when they are posted it does its magic.
+    digest: 26dd18155361a11d2fb96c9fe5cb6e0edcc47a8e6b2b6091f1a71923a407df9d
+    home: https://github.com/pymedusa/medusa
+    icon: https://camo.githubusercontent.com/89e3583d77e019c4d77db7698c7070b684a7978a/68747470733a2f2f63646e2e7261776769742e636f6d2f70796d65647573612f6d65647573612e6769746875622e696f2f34333630643439342f696d616765732f6c6f676f2f6e65772d6c6f676f2e706e67
+    keywords:
+    - medusa
+    - usenet
+    - bittorrent
+    name: medusa
+    sources:
+    - https://pymedusa.com/
+    type: application
+    urls:
+    - medusa-1.0.0.tgz
+    version: 1.0.0
+  mylar:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.894102+10:00"
+    description: Radarr is a comic book downloading client
+    digest: 02b6681ad6722c0d702fde130d4dff1a5d366055977f6ffd7e35488af1130fe9
+    home: https://github.com/aldoborrero/k8s-usenet/tree/master/mylar
+    icon: https://avatars3.githubusercontent.com/u/25025331?s=400&v=4
+    keywords:
+    - mylar
+    - usenet
+    - bittorrent
+    name: mylar
+    sources:
+    - https://hub.docker.com/r/linuxserver/mylar/
+    - https://github.com/evilhero/mylar
+    type: application
+    urls:
+    - mylar-1.0.0.tgz
+    version: 1.0.0
+  nzbget:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.895458+10:00"
+    description: nzbget makes Usenet as simple and streamlined as possible by automating
+      everything we can.
+    digest: 01a6606bd3793c76fe360264f6d28629d05f4b45cdc550ef6f2a4a12cc12ffcf
+    home: https://nzbget.net/
+    keywords:
+    - nzbget
+    - usenet
+    - bittorrent
+    name: nzbget
+    sources:
+    - https://hub.docker.com/r/linuxserver/nzbget/
+    - https://nzbget.net/
+    type: application
+    urls:
+    - nzbget-1.0.0.tgz
+    version: 1.0.0
+  nzbhydra2:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.896885+10:00"
+    description: Usenet meta search
+    digest: 7d33606067fb774a841af76997c13bb944d6513063cee84683ec95e767e6b23b
+    home: https://github.com/aldoborrero/k8s-usenet/tree/master/nzbhydra2
+    icon: https://avatars3.githubusercontent.com/u/25025331?s=400&v=4
+    keywords:
+    - nzbhydra2
+    - usenet
+    - bittorrent
+    name: nzbhydra2
+    sources:
+    - https://hub.docker.com/r/linuxserver/nzbhydra2/
+    - https://github.com/nzbhydra2/nzbhydra2/
+    type: application
+    urls:
+    - nzbhydra2-1.0.0.tgz
+    version: 1.0.0
+  organizr:
+  - apiVersion: v2
+    appVersion: latest
+    created: "2020-08-26T16:15:57.898441+10:00"
+    description: organizr is a television show downloading client
+    digest: 02db3de23d980d47daedefe251c9757b6c4795086593bc571eda89db19f0196c
+    home: https://github.com/aldoborrero/k8s-usenet/tree/master/organizr
+    icon: https://github.com/causefx/Organizr/raw/v2-develop/plugins/images/organizr/logo-wide.png
+    keywords:
+    - organizr
+    - usenet
+    - bittorrent
+    name: organizr
+    sources:
+    - https://github.com/causefx/Organizr
+    type: application
+    urls:
+    - organizr-1.0.0.tgz
+    version: 1.0.0
+  radarr:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.90013+10:00"
+    description: Radarr is a movie downloading client
+    digest: cb6546122fc2104386de42b4f9ec075914f00d7448eaab930a3271ef8a7f75dd
+    home: https://github.com/aldoborrero/k8s-usenet/tree/master/radarr
+    icon: https://avatars3.githubusercontent.com/u/25025331?s=400&v=4
+    keywords:
+    - radarr
+    - usenet
+    - bittorrent
+    name: radarr
+    sources:
+    - https://hub.docker.com/r/linuxserver/radarr/
+    - https://github.com/Radarr/Radarr/
+    type: application
+    urls:
+    - radarr-1.0.0.tgz
+    version: 1.0.0
+  sabnzbd:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.903512+10:00"
+    description: Sabnzbd makes Usenet as simple and streamlined as possible by automating
+      everything we can.
+    digest: ca89a98c47c2d08b05b36dcd73a3da891a3884888aa4f6b897eaa5063f928824
+    home: https://sabnzbd.org/
+    icon: https://sabnzbd.org/images/logo-full.svg
+    keywords:
+    - sabnzbd
+    - usenet
+    - bittorrent
+    name: sabnzbd
+    sources:
+    - https://hub.docker.com/r/linuxserver/sabnzbd/
+    - https://sabnzbd.org/
+    type: application
+    urls:
+    - sabnzbd-1.0.0.tgz
+    version: 1.0.0
+  sonarr:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.904846+10:00"
+    description: Sonarr is a television show downloading client
+    digest: d85443df5677238bcd4e1fbd9314841acfaf42dca12937c6302d9ce7587e737a
+    home: https://github.com/aldoborrero/k8s-usenet/tree/master/sonarr
+    icon: https://avatars1.githubusercontent.com/u/1082903?s=400&v=4
+    keywords:
+    - sonarr
+    - usenet
+    - bittorrent
+    name: sonarr
+    sources:
+    - https://hub.docker.com/r/linuxserver/sonarr/
+    - https://sonarr.tv/
+    type: application
+    urls:
+    - sonarr-1.0.0.tgz
+    version: 1.0.0
+  syncthing:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.906837+10:00"
+    description: Continuous file synchronization program.
+    digest: 82353d0dea0257fb565e285bab5bbe8dfe6bcb0485e93c4c0de0e7b9c7e94479
+    home: https://syncthing.net/
+    icon: https://syncthing.net/img/logo-horizontal.svg
+    keywords:
+    - syncthing
+    - synchronization
+    name: syncthing
+    sources:
+    - https://hub.docker.com/r/linuxserver/syncthing/
+    - https://syncthing.net/
+    type: application
+    urls:
+    - syncthing-1.0.0.tgz
+    version: 1.0.0
+  transmission:
+  - apiVersion: v2
+    appVersion: amd64-latest
+    created: "2020-08-26T16:15:57.908478+10:00"
+    description: A fast, easy and free Bittorrent client.
+    digest: 06a6bdf869674e7dcd65354337ce435cd4ea84f7927144dfa14643bf02ef2543
+    home: https://transmissionbt.com/
+    keywords:
+    - transmission
+    - bittorrent
+    name: transmission
+    sources:
+    - https://hub.docker.com/r/linuxserver/transmission/
+    - https://transmissionbt.com/
+    type: application
+    urls:
+    - transmission-1.0.0.tgz
+    version: 1.0.0
+generated: "2020-08-26T16:15:57.876833+10:00"

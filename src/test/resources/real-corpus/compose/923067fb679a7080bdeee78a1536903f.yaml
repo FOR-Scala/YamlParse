@@ -1,0 +1,89 @@
+---
+services:
+  rustfs:
+    image: rustfs/rustfs:1.1.0
+    restart: always
+    container_name: rustfs
+    hostname: 205hlab-rustfs
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+    environment:
+      - TZ=${TZ:-UTC}
+      - RUSTFS_VOLUMES=/data
+      - RUSTFS_ADDRESS=0.0.0.0:9000
+      - RUSTFS_CONSOLE_ADDRESS=0.0.0.0:9001
+      - RUSTFS_CONSOLE_ENABLE=true
+      - RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS=https://s3-console.internal.${FQDN:?FQDN Not defined}
+      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY:?RUSTFS_ACCESS_KEY Not defined}
+      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY:?RUSTFS_SECRET_KEY Not defined}
+      # Native Authentik OIDC (Method 1 - ADR-002)
+      # Allowlist internal split-horizon IdP & Mimir origins past RustFS SSRF egress filter
+      - RUSTFS_OUTBOUND_ALLOW_ORIGINS=${RUSTFS_OUTBOUND_ALLOW_ORIGINS:?RUSTFS_OUTBOUND_ALLOW_ORIGINS Not defined}
+      - RUSTFS_BROWSER_REDIRECT_URL=https://s3-console.internal.${FQDN:?FQDN Not defined}
+      - RUSTFS_IDENTITY_OPENID_ENABLE=${RUSTFS_IDENTITY_OPENID_ENABLE:-true}
+      - RUSTFS_IDENTITY_OPENID_CONFIG_URL=${RUSTFS_IDENTITY_OPENID_CONFIG_URL:?RUSTFS_IDENTITY_OPENID_CONFIG_URL Not defined}
+      - RUSTFS_IDENTITY_OPENID_CLIENT_ID=${RUSTFS_IDENTITY_OPENID_CLIENT_ID:?RUSTFS_IDENTITY_OPENID_CLIENT_ID Not defined}
+      - RUSTFS_IDENTITY_OPENID_CLIENT_SECRET=${RUSTFS_IDENTITY_OPENID_CLIENT_SECRET:?RUSTFS_IDENTITY_OPENID_CLIENT_SECRET Not defined}
+      - RUSTFS_IDENTITY_OPENID_SCOPES=${RUSTFS_IDENTITY_OPENID_SCOPES:-openid,profile,email,rustfs_policy}
+      - RUSTFS_IDENTITY_OPENID_CLAIM_NAME=${RUSTFS_IDENTITY_OPENID_CLAIM_NAME:-policy}
+      - RUSTFS_IDENTITY_OPENID_GROUPS_CLAIM=${RUSTFS_IDENTITY_OPENID_GROUPS_CLAIM:-policy}
+      - RUSTFS_IDENTITY_OPENID_ROLES_CLAIM=${RUSTFS_IDENTITY_OPENID_ROLES_CLAIM:-}
+      - RUSTFS_IDENTITY_OPENID_DISPLAY_NAME=${RUSTFS_IDENTITY_OPENID_DISPLAY_NAME:-Authentik SSO}
+      # Observability -> Mimir (OTLP metrics) + stdout (logs_docker.alloy -> Loki)
+      - RUSTFS_OBS_LOGGER_LEVEL=${RUSTFS_OBS_LOGGER_LEVEL:-warn}
+      - RUST_LOG=${RUSTFS_OBS_LOGGER_LEVEL:-warn}
+      - RUSTFS_OBS_LOG_STDOUT_ENABLED=true
+      - RUSTFS_OBS_LOGS_EXPORT_ENABLED=false
+      - RUSTFS_OBS_TRACES_EXPORT_ENABLED=false
+      - RUSTFS_OBS_ENDPOINT=${RUSTFS_OBS_ENDPOINT:-http://mimir:9009/otlp}
+      - RUSTFS_OBS_METRICS_EXPORT_ENABLED=${RUSTFS_OBS_METRICS_EXPORT_ENABLED:-true}
+    volumes:
+      - ${RUSTFS_DATA_DIR:?RUSTFS_DATA_DIR Not defined}:/data
+      - ${RUSTFS_LOGS_DIR:?RUSTFS_LOGS_DIR Not defined}:/logs
+    networks:
+      - s3_network
+      - traefik_network
+      - monitoring_network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health && curl -fsS http://127.0.0.1:9001/rustfs/console/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    labels:
+      - loki.enable=true
+      - traefik.enable=true
+      - traefik.docker.network=traefik_network
+      # --- S3 API Endpoint (SigV4 Auth Only — NO ForwardAuth) ---
+      - traefik.http.services.rustfs_api.loadBalancer.server.port=9000
+      - traefik.http.routers.rustfs_api_http.service=rustfs_api
+      - traefik.http.routers.rustfs_api_http.rule=Host(`s3.internal.${FQDN}`)
+      - traefik.http.routers.rustfs_api_http.entrypoints=web
+      - traefik.http.routers.rustfs_api_https.service=rustfs_api
+      - traefik.http.routers.rustfs_api_https.rule=Host(`s3.internal.${FQDN}`)
+      - traefik.http.routers.rustfs_api_https.entrypoints=websecure
+      - traefik.http.routers.rustfs_api_https.tls=true
+      - traefik.http.routers.rustfs_api_https.tls.certresolver=cloudflare
+      # --- Web Management Console (Native Authentik OIDC) ---
+      - traefik.http.services.rustfs_console.loadBalancer.server.port=9001
+      - traefik.http.routers.rustfs_console_http.service=rustfs_console
+      - traefik.http.routers.rustfs_console_http.rule=Host(`s3-console.internal.${FQDN}`)
+      - traefik.http.routers.rustfs_console_http.entrypoints=web
+      - traefik.http.routers.rustfs_console_https.service=rustfs_console
+      - traefik.http.routers.rustfs_console_https.rule=Host(`s3-console.internal.${FQDN}`)
+      - traefik.http.routers.rustfs_console_https.entrypoints=websecure
+      - traefik.http.routers.rustfs_console_https.tls=true
+      - traefik.http.routers.rustfs_console_https.tls.certresolver=cloudflare
+
+networks:
+  s3_network:
+    external: true
+  traefik_network:
+    external: true
+  monitoring_network:
+    external: true

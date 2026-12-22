@@ -1,0 +1,86 @@
+# splat config for the overlay stage196.ovl (ULES01213), written by tools/overlays.py --add
+#
+# Extracted from PSP_GAME/USRDIR/DATA.BIN by tools/overlays.py (notes/OVERLAYS.md).
+# Loaded as is at 0x09d63000, program header 228 of BOOT.BIN:
+#   0x000  MWo3 header (0x40 bytes)
+#   0x040  padding (code aligned to 0x80 in memory)
+#   0x080  code
+#   0x200  data
+#   0x400  end of the file; 0x480 bytes of bss follow
+# The symbol files of BOOT.BIN name its functions called from here. splat reports
+# them as "Unable to determine a segment": expected, they are outside this overlay
+# and go to the undefined_*_auto files for ld. The global range below makes splat
+# name the other addresses it loads (BOOT.BIN data: D_089CC438) instead of writing
+# them as numbers, so that C units can use them by name.
+options:
+  platform: psp
+  basename: stage196
+  base_path: ../..
+  target_path: orig/ULES01213/overlays/stage196.ovl
+  compiler: GCC # splat output style only; the compiler is Metrowerks (notes/COMPILER.md)
+  ld_script_path: build/ULES01213/stage196.ld
+  asm_path: asm/ULES01213/stage196
+  src_path: src
+  build_path: build/ULES01213
+  asset_path: build/ULES01213/bin
+  cache_path: build/ULES01213/.splat_cache_stage196
+  symbol_addrs_path:
+    - config/ULES01213/symbol_addrs.boot.txt
+    - config/ULES01213/symbol_addrs.txt
+  undefined_funcs_auto_path: build/ULES01213/stage196.undefined_funcs_auto.txt
+  undefined_syms_auto_path: build/ULES01213/stage196.undefined_syms_auto.txt
+  # symbols outside this overlay: func_08890144, D_089CC438, as in BOOT.BIN; the
+  # overlay's own ones carry its name (format of the code segment below)
+  symbol_name_format: $VRAM
+  symbol_name_format_no_rom: $VRAM
+  add_set_gp_64: false
+  global_vram_start: 0x08800000
+  global_vram_end: 0x0A000000
+  section_order: [.text, .rodata, .data, .bss]
+  find_file_boundaries: false
+  migrate_rodata_to_functions: true
+  disassemble_all: true
+  disasm_unknown: true
+  use_legacy_include_asm: false
+  asm_jtbl_label_macro: jlabel
+  ld_bss_is_noload: true
+  ld_align_segment_vram_end: false
+  ld_align_section_vram_end: false
+  ld_generate_symbol_per_data_segment: true
+  create_undefined_funcs_auto: true
+  create_undefined_syms_auto: true
+  string_encoding: ASCII
+  data_string_encoding: ASCII
+  rodata_string_guesser_level: 2
+  data_string_guesser_level: 2
+
+segments:
+  - name: stage196
+    type: code
+    # func_09A5F280_<overlay>: overlays of one slot share addresses
+    symbol_name_format: $VRAM_$SEG
+    start: 0x0
+    vram: 0x09D63000
+    bss_size: 0x480
+    subalign: null
+    align: 4
+    subsegments:
+      - { start: 0x000, type: bin, name: stage196_header, linker_section_order: .text }
+      - [0x040, pad, pad_09D63040]
+      - [0x080, c, overlays/stage196/unit_09D63080]
+      - [0xB8, c, overlays/stage196/unit_09D630B8]
+      - [0x118, c, overlays/stage196/unit_09D63118]
+      - [0x120, c, overlays/stage196/unit_09D63120]
+      - [0x130, c, overlays/stage196/unit_09D63130]
+      - [0x138, c, overlays/stage196/unit_09D63138]
+      - [0x148, c, overlays/stage196/unit_09D63148]
+      - [0x150, c, overlays/stage196/unit_09D63150]
+      - [0x158, c, overlays/stage196/unit_09D63158]
+      - [0x160, cpp, overlays/stage196/unit_09D63160]
+      - [0x188, cpp, overlays/stage196/unit_09D63188]
+      - [0x1B0, cpp, overlays/stage196/unit_09D631B0]
+      - [0x1D8, cpp, overlays/stage196/unit_09D631D8]
+      - [0x200, .data, overlays/stage196/unit_09D63200]
+      - { start: 0x400, type: bss, vram: 0x09D63400, name: bss_09D63400 }
+
+  - [0x400]

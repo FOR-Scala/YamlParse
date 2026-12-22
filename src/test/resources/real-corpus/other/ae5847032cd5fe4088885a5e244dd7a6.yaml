@@ -1,0 +1,39 @@
+---
+# Options for the client's "server <slade>" line: poll every 4-16 s, so Wi-Fi jitter is averaged over more samples.
+# xleave (interleaved mode): each reply also carries the exact time Slade sent its previous reply, taken after the
+# packet left, which removes Slade's send delay from the measurement. chronyd on Slade supports it with no extra config.
+chrony_server_options: iburst prefer minpoll 2 maxpoll 4 xleave
+# Only step the clock (when off by > 1 s) during the first 3 clock updates after chronyd starts, i.e. at boot.
+# Later offsets are always slewed, so the clock never jumps mid-run. Restart chrony to allow a step again.
+chrony_makestep: "1 3"
+# Comment out the stock pool/server lines so every client follows Slade only.
+chrony_disable_default_sources: true
+# Log tracking/measurements/statistics to /var/log/chrony for post-campaign analysis.
+chrony_log_stats: true
+# Timezone to set; UTC on the Pis so their logs line up. '' leaves a host's timezone alone.
+chrony_timezone: "{{ 'UTC' if inventory_hostname in groups['pis'] else '' }}"
+
+# Server (lan_server group) settings
+chrony_local_stratum: 10
+# Anchor the time Slade serves to the Windows clock, read through Hyper-V's virtual PTP clock (/dev/ptp_hyperv).
+# - WSL itself already runs a hidden chronyd (outside every distro) that keeps the shared WSL kernel clock locked to
+#   that PTP clock, so Ubuntu's chronyd keeps -x (it never adjusts the clock; a second controller would fight it).
+#   It still measures the kernel clock against the PTP clock and serves the corrected time. Without a reference,
+#   a -x chronyd serves time that drifts at its old drift-file rate (it served +42 ms after 27 h).
+# - The WSL kernel clock itself still follows Windows with a ~1 ms sawtooth: WSL steps it back every 30 s by a mechanism
+#   outside the distro (hv_utils.timesync_implicit=N does not stop it), which WSL's chronyd offsets with ~+37 ppm.
+#   Mocap stamps (WSL clock) and the time Slade serves (Windows clock) therefore differ by up to ~1 ms.
+chrony_hyperv_phc: "{{ inventory_hostname in groups['lan_server'] }}"
+chrony_hyperv_phc_device: /dev/ptp_hyperv
+# Read the clock 4 times/s and filter each second. The stratum keeps Slade at the same stratum as before (10) as a
+# reminder that the LAN is not traceable to UTC.
+chrony_hyperv_phc_options: "poll 0 dpoll -2 stratum {{ chrony_local_stratum - 1 }}"
+
+# Health-check thresholds, used by chrony_check.yaml and the chrony-health timer on each host.
+chrony_health_max_offset_ms: 2.0
+chrony_health_max_rtt_ms: 10.0
+chrony_health_max_error_ms: 5.0
+# Slade only: max offset of the WSL kernel clock from the Windows clock (Hyper-V PTP clock). The WSL sawtooth above
+# reaches about +/-0.9 ms; more means WSL's own time sync stopped following Windows.
+chrony_health_server_max_offset_ms: 2.0
+chrony_health_interval_s: 60

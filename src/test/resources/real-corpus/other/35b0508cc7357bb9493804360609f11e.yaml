@@ -1,0 +1,44 @@
+author: Nuno Aguiar
+scripts:
+  preerase: ''
+  posterase: ''
+  preinstall: ''
+  postinstall: ''
+keywords:
+- terraform
+- tf
+- hcl
+bugs:
+  url: https://github.com/OpenAF/openaf-opacks/issues
+repository:
+  type: http
+  url: https://openaf.io/opacks/Terraform.opack
+description: OpenAF's wrapper around Terraform's functionality (e.g. converts HCL/TF to JSON and JSON to HCL/TF)
+name: Terraform
+main: ''
+mainJob: ''
+license: https://github.com/OpenAF/openaf-opacks/blob/master/LICENSE
+version: '20250309'
+dependencies:
+  OpenAF: '>=20240318'
+files:
+- .maven.yaml
+- .odoc.db
+- .package.yaml
+- .precompile
+- README.md
+- hcl.js
+- hcl4j-0.9.8.jar
+- oafp_Terraform.js
+- src/hcl.peg
+- terraform.js
+filesHash:
+  .maven.yaml: 80ef0143c2d3f62ff6428ac017f790ca2180b6dd
+  .odoc.db: 295bc1d3e733d4a942d8beb633319c790e0588cc
+  .precompile: da588afc4e62a756bbee5a4b4b086c2d989efea6
+  README.md: bd668ef7942ddfb328e00d466a4027e32c7f553b
+  hcl.js: 9e5698715d29ff573f957b3ec43c4008f16f8a5c
+  hcl4j-0.9.8.jar: 71b3953c383fce1ff2c07584561d3328bebb6868
+  oafp_Terraform.js: 709fa83953f14c40de9f414048381eda2ebeac73
+  src/hcl.peg: d7f4d617bbc5165fb154a3707ae335f346b4f833
+  terraform.js: a65687db77c1cb8d8e8f257843fefc27ad7082d4

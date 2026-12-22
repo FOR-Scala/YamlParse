@@ -1,0 +1,46 @@
+services:
+  victorialogs:
+    # ⚠️ 版本线与 VictoriaMetrics **不同**:VictoriaLogs 现在是 1.5x(v1.51.1 起),
+    # 不是 1.1x。此前这里写的 v1.15.0 在 Docker Hub 上根本不存在(实测
+    # `manifest unknown`),意味着该服务从未真正起来过。与 compose.staging.yaml 对齐。
+    image: victoriametrics/victoria-logs:v1.51.1
+    restart: unless-stopped
+    ports:
+      - '9428:9428'
+    volumes:
+      - victorialogs-data:/storage
+    command:
+      - '-storageDataPath=/storage'
+      - '-retentionPeriod=30d'
+      - '-httpListenAddr=0.0.0.0:9428'
+    deploy:
+      resources:
+        limits:
+          # 日志量不可控,给一个比 VM 小的上限,超了宁可丢新日志也不要拖垮本机。
+          memory: 384M
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  # ── VictoriaTraces(分布式追踪库,补齐可观测性第三支柱) ──────────
+  # 鲲鹏的 app 通过 OTLP/HTTP 推 span 过来(需 OTEL_ENABLED=true)。
+  #
+  # ⚠️ **OTLP/HTTP 的路径不是标准的 `/v1/traces`**,而是
+  #      /insert/opentelemetry/v1/traces
+  #    实测:发到 `/opentelemetry/v1/traces` 返回 400,发到上面这个返回 200。
+  #    所以 app 侧的 OTEL_EXPORTER_OTLP_ENDPOINT 必须写完整路径,否则一个 span
+  #    都收不到,而且默认端口是 10428(不是常见的 4318)。
+  #
+  # 轻量得多:实测空载 RSS 约 7.5 MiB(VictoriaTraces 建在 VictoriaLogs 之上,
+  # 接收 OTLP → 转成结构化日志 → 对外提供 Jaeger Query API)。
+  # 因此 256M 限额有极大余量,留够缓冲即可。
+  #
+  # ⚠️ 与 VictoriaLogs 一样**没有内建鉴权**。官方文档明确要求它"运行在无法从
+  #    公网直达的环境中"。当前口径是**安全组按来源 IP 白名单作唯一防线**;
+  #    若要加固,可加 `-httpAuth.username` / `-httpAuth.password`(覆盖整个 HTTP
+  #    服务,包括写入与 /metrics),代价是 Grafana 数据源与抓取都要带凭据。
+
+volumes:
+  victorialogs-data:

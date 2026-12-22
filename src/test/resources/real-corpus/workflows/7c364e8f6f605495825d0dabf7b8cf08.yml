@@ -1,0 +1,45 @@
+name: Verify BriefReady core
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify
+      # Separate authorized CI host: browser installation is not performed in Arena.
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+  deploy-static:
+    needs: verify
+    if: ${{ github.event_name == 'push' && vars.NETLIFY_SITE_ID != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:judging
+      - run: npx netlify-cli deploy --dir=dist --prod
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ vars.NETLIFY_SITE_ID }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: core-verification
+          path: |
+            evidence/
+            test-results/

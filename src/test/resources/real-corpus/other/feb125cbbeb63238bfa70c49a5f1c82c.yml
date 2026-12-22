@@ -1,0 +1,199 @@
+name: 'Update Terraform Dependencies'
+
+description: 'Update Terraform dependencies'
+
+inputs:
+  token:
+    required: false
+    description: 'GitHub token'
+    default: ${{ github.token }}
+
+  base-branch:
+    required: true
+    description: 'Base branch for the pull request'
+
+  branch-prefix:
+    required: false
+    description: 'Branch prefix'
+    default: 'update-dependencies'
+
+  pr-title:
+    required: false
+    description: 'Title of the pull request'
+    default: 'Update Terraform Dependencies'
+
+  commit-message:
+    required: false
+    description: 'Commit message for the update'
+    default: 'Update Terraform dependencies'
+
+  backend-config:
+    required: false
+    description: 'Backend configuration value for `terraform init -backend-config=<backend-config>`.'
+
+  var-file-path:
+    required: false
+    description: 'Deprecated input. Terraform init and validate do not use variable files.'
+
+  working-dir:
+    required: true
+    description: 'Working directory for Terraform'
+
+  app-slug:
+    required: false
+    description: 'GitHub App slug for commit attribution. When set, Git uses the app bot identity.'
+    default: ''
+
+  auto-merge:
+    required: false
+    description: 'Enable automatic merge for a successful pull request'
+    default: 'false'
+
+  merge-method:
+    required: false
+    description: 'Merge method for automatic merging. Use merge, squash, or rebase.'
+    default: 'merge'
+
+  skip-if-pr-exists:
+    required: false
+    description: 'Do not create a pull request when an open pull request with this title exists on the base branch.'
+    default: 'false'
+
+  dry-run:
+    required: false
+    description: 'Test mode updates a pre-checked-out working tree. It does not check out or create a pull request.'
+    default: 'false'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Validate merge method
+      uses: alchemaxinc/composite-toolbox/validate-merge-method@v1
+      with:
+        merge-method: ${{ inputs.merge-method }}
+
+    - name: Checkout and setup
+      if: inputs.dry-run != 'true'
+      uses: alchemaxinc/composite-toolbox/checkout-and-setup@v1
+      with:
+        token: ${{ inputs.token }}
+        app-slug: ${{ inputs.app-slug }}
+
+    - name: Check for existing pull request
+      id: check_existing_pr
+      if: inputs.dry-run != 'true' && inputs.skip-if-pr-exists == 'true'
+      uses: alchemaxinc/composite-toolbox/check-existing-pr@v1
+      with:
+        token: ${{ inputs.token }}
+        pr-title: ${{ inputs.pr-title }}
+        base-branch: ${{ inputs.base-branch }}
+
+    - name: Setup Terraform
+      if: steps.check_existing_pr.outputs.exists != 'true'
+      uses: hashicorp/setup-terraform@v4
+
+    - name: Baseline initialization
+      if: steps.check_existing_pr.outputs.exists != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-dir }}
+      env:
+        BACKEND_CONFIG: ${{ inputs.backend-config }}
+      run: |
+        init_args=()
+        if [ -n "$BACKEND_CONFIG" ]; then
+          init_args+=("-backend-config=$BACKEND_CONFIG")
+        fi
+        terraform init "${init_args[@]}"
+
+    - name: Get current versions
+      if: steps.check_existing_pr.outputs.exists != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-dir }}
+      run: terraform version -json > "$RUNNER_TEMP/terraform_versions.json"
+
+    - name: Update Terraform dependencies
+      id: update_deps
+      if: steps.check_existing_pr.outputs.exists != 'true'
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        WORKING_DIR: ${{ inputs.working-dir }}
+      run: python3 "$ACTION_PATH/scripts/update_provider_versions.py" "$WORKING_DIR" "$RUNNER_TEMP/terraform_versions.json"
+
+    - name: Upgrade provider lock file
+      if: steps.check_existing_pr.outputs.exists != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-dir }}
+      env:
+        BACKEND_CONFIG: ${{ inputs.backend-config }}
+      run: |
+        init_args=(-upgrade)
+        if [ -n "$BACKEND_CONFIG" ]; then
+          init_args+=("-backend-config=$BACKEND_CONFIG")
+        fi
+        terraform init "${init_args[@]}"
+
+    - name: Terraform validate
+      if: steps.check_existing_pr.outputs.exists != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-dir }}
+      run: terraform validate
+
+    - name: Terraform fmt
+      if: steps.check_existing_pr.outputs.exists != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-dir }}
+      run: terraform fmt -recursive -write
+
+    - name: Build PR description
+      id: build_pr_body
+      if: steps.check_existing_pr.outputs.exists != 'true'
+      shell: bash
+      env:
+        PROVIDER_UPDATES: ${{ steps.update_deps.outputs.provider_updates }}
+        PR_BODY_SCRIPT: ${{ github.action_path }}/../shared/build_update_pr_body.py
+      run: |
+        updates_file="$RUNNER_TEMP/terraform-updates.json"
+        printf "%s" "$PROVIDER_UPDATES" | python3 -c '
+        import json
+        import sys
+
+        json.dump(
+            [line.split("\t") for line in sys.stdin.read().splitlines() if line],
+            sys.stdout,
+        )
+        ' > "$updates_file"
+
+        python3 "$PR_BODY_SCRIPT" \
+          --title "# Terraform Dependencies Update" \
+          --columns "Provider,Old,New,File" \
+          --updates-file "$updates_file" \
+          --source-url "https://github.com/alchemaxinc/update-deps/tree/main/terraform"
+
+    - name: Check for changes
+      id: check_changes
+      if: inputs.dry-run != 'true' && steps.check_existing_pr.outputs.exists != 'true'
+      uses: alchemaxinc/composite-toolbox/check-changes@v1
+      with:
+        files: ${{ inputs.working-dir }}
+
+    - name: Create Pull Request
+      id: open-pr
+      if: inputs.dry-run != 'true' && steps.check_changes.outputs.has_changes == 'true' && steps.check_existing_pr.outputs.exists != 'true'
+      uses: alchemaxinc/composite-toolbox/create-pr@v1
+      with:
+        token: ${{ inputs.token }}
+        base-branch: ${{ inputs.base-branch }}
+        branch-prefix: ${{ inputs.branch-prefix }}
+        files: ${{ inputs.working-dir }}
+        commit-message: ${{ inputs.commit-message }}
+        pr-title: ${{ inputs.pr-title }}
+        pr-body: ${{ fromJSON(steps.build_pr_body.outputs.pr_body) }}
+
+    - name: Auto-merge Pull Request
+      if: inputs.dry-run != 'true' && inputs.auto-merge == 'true' && steps.open-pr.outcome == 'success' && steps.check_existing_pr.outputs.exists != 'true'
+      uses: alchemaxinc/composite-toolbox/merge-pr@v1
+      with:
+        token: ${{ inputs.token }}
+        pull-request-number: ${{ steps.open-pr.outputs.pr_number }}
+        merge-method: ${{ inputs.merge-method }}

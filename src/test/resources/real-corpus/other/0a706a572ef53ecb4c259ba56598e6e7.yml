@@ -1,0 +1,115 @@
+---
+# IBM MQ Server Upgrade Playbook
+- name: Upgrade IBM MQ Server
+  hosts: ibm_mq_servers
+  become: yes
+  gather_facts: yes
+  serial: 1
+
+  vars:
+    mq_new_version: "9.3.2"
+    mq_upgrade_url: "https://your-internal-repo/ibm-mq-9.3.2.tar.gz"
+    mq_backup_before_upgrade: yes
+
+  pre_tasks:
+    - name: Show upgrade plan
+      debug:
+        msg: |
+          Upgrading IBM MQ from {{ mq_version }} to {{ mq_new_version }}
+          Host: {{ inventory_hostname }}
+          Serial execution: One host at a time
+
+  tasks:
+    - name: Backup queue manager before upgrade
+      block:
+        - name: Backup queue manager files
+          command: "{{ mq_install_path }}/bin/dmpmqmsg -m MQServer01 -o /backups/mqm/qm_backup_{{ ansible_date_time.iso8601 }}.mqmsg"
+          become_user: "{{ mq_install_user }}"
+          when: mq_backup_before_upgrade
+          register: backup_result
+      rescue:
+        - name: Continue with upgrade
+          debug:
+            msg: "Backup failed, but continuing with upgrade"
+
+    - name: Stop all queue managers
+      command: endmqm -a
+      become_user: "{{ mq_install_user }}"
+
+    - name: Wait for queue managers to stop
+      pause:
+        seconds: 30
+
+    - name: Download IBM MQ upgrade package
+      get_url:
+        url: "{{ mq_upgrade_url }}"
+        dest: "/tmp/ibm-mq-{{ mq_new_version }}.tar.gz"
+        timeout: 300
+
+    - name: Extract upgrade package
+      unarchive:
+        src: "/tmp/ibm-mq-{{ mq_new_version }}.tar.gz"
+        dest: "/tmp/"
+        remote_src: yes
+
+    - name: Run IBM MQ upgrade installer
+      shell: |
+        cd /tmp/mq && \
+        ./mqinstall -u "{{ mq_install_user }}" \
+                    -g "{{ mq_install_group }}" \
+                    -i "{{ mq_install_path }}" >> /var/log/mq_upgrade.log 2>&1
+      async: 3600
+      poll: 30
+      register: upgrade_result
+
+    - name: Verify upgraded version
+      command: "{{ mq_install_path }}/bin/dspmqver"
+      register: upgraded_version
+      changed_when: false
+
+    - name: Display upgrade result
+      debug:
+        msg: "{{ upgraded_version.stdout }}"
+
+    - name: Start queue managers after upgrade
+      command: strmqm MQServer01
+      become_user: "{{ mq_install_user }}"
+
+    - name: Verify queue manager status
+      command: "{{ mq_install_path }}/bin/dspmq -m MQServer01"
+      become_user: "{{ mq_install_user }}"
+      register: qm_status
+      until: "'Running' in qm_status.stdout"
+      retries: 5
+      delay: 10
+
+    - name: Run post-upgrade checks
+      block:
+        - name: Check queue manager operational status
+          command: "{{ mq_install_path }}/bin/runmqsc MQServer01"
+          become_user: "{{ mq_install_user }}"
+          vars:
+            ansible_command_timeout: 30
+          register: qm_check
+
+        - name: Log upgrade completion
+          copy:
+            content: |
+              Upgrade completed on {{ ansible_date_time.iso8601 }}
+              Previous version: {{ mq_version }}
+              New version: {{ mq_new_version }}
+              Status: SUCCESS
+            dest: "/var/log/mq_upgrade_{{ ansible_date_time.date }}.log"
+
+    - name: Clean up temporary files
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/tmp/ibm-mq-{{ mq_new_version }}.tar.gz"
+        - "/tmp/mq"
+
+  post_tasks:
+    - name: Send upgrade notification
+      debug:
+        msg: "Upgrade of IBM MQ on {{ inventory_hostname }} completed successfully"

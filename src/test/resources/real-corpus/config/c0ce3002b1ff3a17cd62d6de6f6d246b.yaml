@@ -1,0 +1,63 @@
+# ── CIFAR zero-shot stitching configuration ──────────────────────────
+# Single config for src/train_scripts/train_cifar.py.
+# The relrep sub-config is imported via Hydra defaults.
+
+defaults:
+  - relrep: relrep
+  - _self_
+
+# ── Dataset ──────────────────────────────────────────────────────────
+dataset: cifar
+cifar_variant: cifar_100_coarse
+num_classes: null                   # null => auto-detect from data
+
+# ── Seeds ────────────────────────────────────────────────────────────
+seeds:
+  - 42
+  - 1337
+  - 21337
+  - 421337
+  - 4213370
+  - 42133700
+
+device: auto                        # auto | cuda | cpu
+
+# ── Zero-shot stitching ─────────────────────────────────────────────
+# Train encoders: anchor computation + classifier training happen here.
+train_encoders:
+  - rexnet_100
+  - vit_small_patch16_224
+  - vit_base_patch16_224
+  - vit_base_resnet50_384
+
+# Test encoders: zero-shot evaluation (unseen by anchors/classifier).
+# Leave empty to use all available encoders except each train encoder.
+test_encoders:
+  - rexnet_100
+  - vit_small_patch16_224
+  - vit_base_patch16_224
+  - vit_base_resnet50_384
+
+# ── Classifier head ─────────────────────────────────────────────────
+classifier:
+  hidden_dim: 128
+  dropout_p: 0.5
+  epochs: 15
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  batch_size: 64
+
+# ── Baselines ────────────────────────────────────────────────────────
+compute_baselines: true             # false to skip decoder baseline classifiers
+
+# ── Output ───────────────────────────────────────────────────────────
+save_results: true                  # false to skip saving CSV / plot to disk
+output_dir: null                    # null => runs/zs_{dataset}
+results_name: null                  # null => results_{anchor_method}
+
+relrep:
+  num_anchors: 300
+
+hydra:
+  job:
+    chdir: false

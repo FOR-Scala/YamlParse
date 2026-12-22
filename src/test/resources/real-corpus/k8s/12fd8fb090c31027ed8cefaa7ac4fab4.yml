@@ -1,0 +1,324 @@
+# ── CD: Deploy to production (systemd, no Docker) ──────────────────────
+
+.deploy-template: &deploy-template
+  stage: deploy
+  image: alpine:3.19
+  before_script:
+    - apk add --no-cache openssh-client rsync
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    - echo "$SSH_PRIVATE_KEY_B64" | base64 -d > ~/.ssh/awp_deploy
+    - chmod 600 ~/.ssh/awp_deploy
+    - echo "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+    - chmod 644 ~/.ssh/known_hosts
+
+deploy-production:
+  <<: *deploy-template
+  script:
+    - |
+      ssh -i ~/.ssh/awp_deploy -o StrictHostKeyChecking=accept-new temarmoul@awp.laas.fr "export CI_COMMIT_TAG='$CI_COMMIT_TAG'; bash -s" << 'ENDSSH'
+      set -e
+      
+      # ── PREVENT HOME DIRECTORY ACCESS ──
+      export HOME="/opt/agentic-web-platform"
+      export OPT_DIR="/opt/agentic-web-platform"
+      export XDG_CONFIG_HOME="$OPT_DIR/.config"
+      export XDG_CACHE_HOME="$OPT_DIR/.cache"
+      export UV_CACHE_DIR="$OPT_DIR/.cache/uv"
+      export PYTHONPYCACHEPREFIX="$OPT_DIR/.cache/pycache"
+      mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$UV_CACHE_DIR" "$PYTHONPYCACHEPREFIX"
+      
+      export PATH="/opt/bin:/usr/local/bin:/usr/bin:/bin"
+
+      echo ">>> Syncing code in $OPT_DIR..."
+      cd "${OPT_DIR}"
+      
+      export GIT_SSH_COMMAND="ssh -i /opt/ssh_keys/gitlab_deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+      git fetch origin --tags
+      if [ -n "${CI_COMMIT_TAG}" ]; then
+        git reset --hard ${CI_COMMIT_TAG}
+      else
+        git reset --hard origin/main
+      fi
+
+      echo ">>> Installing/Updating systemd services (Global)..."
+      
+      systemctl --user stop awp-backend awp-formmcpserver awp-frontmcpserver awp-website >/dev/null 2>&1 || true
+      systemctl --user disable awp-backend awp-formmcpserver awp-frontmcpserver awp-website >/dev/null 2>&1 || true
+      
+      cat webform_main/backend_main/awp-backend.service | sudo -n tee /etc/systemd/system/awp-backend.service > /dev/null
+      cat webform_main/formmcpserver_main/awp-formmcpserver.service | sudo -n tee /etc/systemd/system/awp-formmcpserver.service > /dev/null
+      cat webform_main/front_mcp/awp-frontmcpserver.service | sudo -n tee /etc/systemd/system/awp-frontmcpserver.service > /dev/null
+      cat webform_main/website_main/awp-website.service | sudo -n tee /etc/systemd/system/awp-website.service > /dev/null
+
+      cat crud_main/backend_main/awp-crud-backend.service | sudo -n tee /etc/systemd/system/awp-crud-backend.service > /dev/null
+      cat crud_main/backend_mcp/awp-crud-backend-mcp.service | sudo -n tee /etc/systemd/system/awp-crud-backend-mcp.service > /dev/null
+      cat crud_main/db_mcp/awp-crud-db-mcp.service | sudo -n tee /etc/systemd/system/awp-crud-db-mcp.service > /dev/null
+      cat crud_main/frontend_mcp/awp-crud-frontend-mcp.service | sudo -n tee /etc/systemd/system/awp-crud-frontend-mcp.service > /dev/null
+      cat crud_main/interface_mcp/awp-crud-interface-mcp.service | sudo -n tee /etc/systemd/system/awp-crud-interface-mcp.service > /dev/null
+      cat crud_main/website_main/awp-crud-website.service | sudo -n tee /etc/systemd/system/awp-crud-website.service > /dev/null
+      
+      sudo -n systemctl daemon-reload
+
+      echo ">>> Updating Nginx config..."
+      cat "${OPT_DIR}/nginx.prod.conf" | sudo -n tee /etc/nginx/nginx.conf > /dev/null
+      sudo -n nginx -t
+      sudo -n systemctl reload nginx
+
+      echo ">>> Deploying backend..."
+      cd "$OPT_DIR/webform_main/backend_main/code"
+      /opt/bin/uv sync --no-dev
+      sudo -n systemctl enable awp-backend
+      sudo -n systemctl restart awp-backend
+
+      echo ">>> Deploying Form MCP server..."
+      cd "$OPT_DIR/webform_main/formmcpserver_main/code"
+      /opt/bin/uv sync --no-dev
+      sudo -n systemctl enable awp-formmcpserver
+      sudo -n systemctl restart awp-formmcpserver
+
+      echo ">>> Deploying Front MCP server..."
+      cd "$OPT_DIR/webform_main/front_mcp/code"
+      /opt/bin/uv sync --no-dev
+      sudo -n systemctl enable awp-frontmcpserver
+      sudo -n systemctl restart awp-frontmcpserver
+
+      echo ">>> Deploying website..."
+      cd "$OPT_DIR/webform_main/website_main/code"
+      /opt/bin/uv sync --no-dev
+      
+      echo ">>> Building Frontend..."
+      cd "$OPT_DIR/webform_main/website_main/code/frontend"
+      /opt/bin/bun install --silent
+      VITE_BASE_PATH=/webform/ /opt/bin/bun run build
+      
+      sudo -n systemctl enable awp-website
+      sudo -n systemctl restart awp-website
+
+      echo ">>> Deploying CRUD backend..."
+      cd "$OPT_DIR/crud_main/backend_main/code"
+      /opt/bin/uv sync --no-dev
+      sudo -n systemctl enable awp-crud-backend
+      sudo -n systemctl restart awp-crud-backend
+
+      echo ">>> Deploying CRUD DB MCP..."
+      cd "$OPT_DIR/crud_main/db_mcp/code"
+      /opt/bin/uv venv --quiet --allow-existing
+      /opt/bin/uv pip install -r pyproject.toml --quiet
+      sudo -n systemctl enable awp-crud-db-mcp
+      sudo -n systemctl restart awp-crud-db-mcp
+
+      echo ">>> Deploying CRUD UI MCP..."
+      cd "$OPT_DIR/crud_main/frontend_mcp/code"
+      /opt/bin/uv venv --quiet --allow-existing
+      /opt/bin/uv pip install -r pyproject.toml --quiet
+      sudo -n systemctl enable awp-crud-frontend-mcp
+      sudo -n systemctl restart awp-crud-frontend-mcp
+
+      echo ">>> Deploying CRUD Interface MCP..."
+      cd "$OPT_DIR/crud_main/interface_mcp/code"
+      /opt/bin/uv venv --quiet --allow-existing
+      /opt/bin/uv pip install -r pyproject.toml --quiet
+      sudo -n systemctl enable awp-crud-interface-mcp
+      sudo -n systemctl restart awp-crud-interface-mcp
+
+      echo ">>> Deploying CRUD Backend MCP..."
+      cd "$OPT_DIR/crud_main/backend_mcp/code"
+      /opt/bin/uv venv --quiet --allow-existing
+      /opt/bin/uv pip install -r pyproject.toml --quiet
+      sudo -n systemctl enable awp-crud-backend-mcp
+      sudo -n systemctl restart awp-crud-backend-mcp
+
+      echo ">>> Deploying CRUD website..."
+      cd "$OPT_DIR/crud_main/website_main/code"
+      /opt/bin/uv sync --no-dev
+
+      echo ">>> Building CRUD Frontend..."
+      cd "$OPT_DIR/crud_main/website_main/code/frontend"
+      /opt/bin/bun install --silent
+      VITE_BASE_PATH=/crud/ /opt/bin/bun run build
+
+      sudo -n systemctl enable awp-crud-website
+      sudo -n systemctl restart awp-crud-website
+
+      echo ">>> Deployment complete!"
+      ENDSSH
+  environment:
+    name: production
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  needs:
+    - job: test-backend
+      optional: true
+    - job: test-form-mcpserver
+      optional: true
+    - job: test-front-mcpserver
+      optional: true
+    - job: test-website-backend
+      optional: true
+    - job: test-website-frontend
+      optional: true
+
+# ── CD: Deploy to dev (systemd, no Docker) ──────────────────────
+deploy-dev:
+  <<: *deploy-template
+  script:
+    - |
+      ssh -i ~/.ssh/awp_deploy -o StrictHostKeyChecking=accept-new temarmoul@awp.laas.fr << 'ENDSSH'
+      set -e
+      
+      # ── PREVENT HOME DIRECTORY ACCESS ──
+      export HOME="/opt/agentic-web-platform-dev"
+      export OPT_DIR="/opt/agentic-web-platform-dev"
+      export XDG_CONFIG_HOME="$OPT_DIR/.config"
+      export XDG_CACHE_HOME="$OPT_DIR/.cache"
+      export UV_CACHE_DIR="$OPT_DIR/.cache/uv"
+      export PYTHONPYCACHEPREFIX="$OPT_DIR/.cache/pycache"
+      mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$UV_CACHE_DIR" "$PYTHONPYCACHEPREFIX"
+      
+      export PATH="/opt/bin:/usr/local/bin:/usr/bin:/bin"
+
+      echo ">>> Syncing code in $OPT_DIR..."
+      cd "${OPT_DIR}"
+      
+      export GIT_SSH_COMMAND="ssh -i /opt/ssh_keys/gitlab_deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+      git fetch origin dev
+      git reset --hard origin/dev
+
+      echo ">>> Installing/Updating systemd services (Global)..."
+      
+      systemctl --user stop awp-backend-dev awp-formmcpserver-dev awp-frontmcpserver-dev awp-website-dev >/dev/null 2>&1 || true
+      systemctl --user disable awp-backend-dev awp-formmcpserver-dev awp-frontmcpserver-dev awp-website-dev >/dev/null 2>&1 || true
+      
+      cat webform_main/backend_main/awp-backend-dev.service | sudo -n tee /etc/systemd/system/awp-backend-dev.service > /dev/null
+      cat webform_main/formmcpserver_main/awp-formmcpserver-dev.service | sudo -n tee /etc/systemd/system/awp-formmcpserver-dev.service > /dev/null
+      cat webform_main/front_mcp/awp-frontmcpserver-dev.service | sudo -n tee /etc/systemd/system/awp-frontmcpserver-dev.service > /dev/null
+      cat webform_main/website_main/awp-website-dev.service | sudo -n tee /etc/systemd/system/awp-website-dev.service > /dev/null
+
+      cat crud_main/backend_main/awp-crud-backend-dev.service | sudo -n tee /etc/systemd/system/awp-crud-backend-dev.service > /dev/null
+      cat crud_main/backend_mcp/awp-crud-backend-mcp-dev.service | sudo -n tee /etc/systemd/system/awp-crud-backend-mcp-dev.service > /dev/null
+      cat crud_main/db_mcp/awp-crud-db-mcp-dev.service | sudo -n tee /etc/systemd/system/awp-crud-db-mcp-dev.service > /dev/null
+      cat crud_main/frontend_mcp/awp-crud-frontend-mcp-dev.service | sudo -n tee /etc/systemd/system/awp-crud-frontend-mcp-dev.service > /dev/null
+      cat crud_main/interface_mcp/awp-crud-interface-mcp-dev.service | sudo -n tee /etc/systemd/system/awp-crud-interface-mcp-dev.service > /dev/null
+      cat crud_main/website_main/awp-crud-website-dev.service | sudo -n tee /etc/systemd/system/awp-crud-website-dev.service > /dev/null
+      
+      sudo -n systemctl daemon-reload
+
+      echo ">>> Updating Nginx config..."
+      # Dev shares the same nginx prod conf actually since we bundled it together. 
+      # If we want to strictly apply it we can, or let prod job override it. Both are fine.
+      cat "${OPT_DIR}/nginx.prod.conf" | sudo -n tee /etc/nginx/nginx.conf > /dev/null
+      sudo -n nginx -t
+      sudo -n systemctl reload nginx
+
+      echo ">>> Deploying backend..."
+      cd "$OPT_DIR/webform_main/backend_main/code"
+      /opt/bin/uv sync --no-dev
+      sudo -n systemctl enable awp-backend-dev
+      sudo -n systemctl restart awp-backend-dev
+
+      echo ">>> Deploying Form MCP server..."
+      cd "$OPT_DIR/webform_main/formmcpserver_main/code"
+      /opt/bin/uv sync --no-dev
+      sudo -n systemctl enable awp-formmcpserver-dev
+      sudo -n systemctl restart awp-formmcpserver-dev
+
+      echo ">>> Deploying Front MCP server..."
+      cd "$OPT_DIR/webform_main/front_mcp/code"
+      /opt/bin/uv sync --no-dev
+      sudo -n systemctl enable awp-frontmcpserver-dev
+      sudo -n systemctl restart awp-frontmcpserver-dev
+
+      echo ">>> Deploying website..."
+      cd "$OPT_DIR/webform_main/website_main/code"
+      /opt/bin/uv sync --no-dev
+      
+      echo ">>> Building Frontend..."
+      cd "$OPT_DIR/webform_main/website_main/code/frontend"
+      /opt/bin/bun install --silent
+      VITE_BASE_PATH=/dev-webform/ /opt/bin/bun run build
+      
+      sudo -n systemctl enable awp-website-dev
+      sudo -n systemctl restart awp-website-dev
+
+      echo ">>> Deploying CRUD backend (dev)..."
+      cd "$OPT_DIR/crud_main/backend_main/code"
+      /opt/bin/uv sync --no-dev
+      sudo -n systemctl enable awp-crud-backend-dev
+      sudo -n systemctl restart awp-crud-backend-dev
+
+      echo ">>> Deploying CRUD DB MCP (dev)..."
+      cd "$OPT_DIR/crud_main/db_mcp/code"
+      /opt/bin/uv venv --quiet --allow-existing
+      /opt/bin/uv pip install -r pyproject.toml --quiet
+      sudo -n systemctl enable awp-crud-db-mcp-dev
+      sudo -n systemctl restart awp-crud-db-mcp-dev
+
+      echo ">>> Deploying CRUD UI MCP (dev)..."
+      cd "$OPT_DIR/crud_main/frontend_mcp/code"
+      /opt/bin/uv venv --quiet --allow-existing
+      /opt/bin/uv pip install -r pyproject.toml --quiet
+      sudo -n systemctl enable awp-crud-frontend-mcp-dev
+      sudo -n systemctl restart awp-crud-frontend-mcp-dev
+
+      echo ">>> Deploying CRUD Interface MCP (dev)..."
+      cd "$OPT_DIR/crud_main/interface_mcp/code"
+      /opt/bin/uv venv --quiet --allow-existing
+      /opt/bin/uv pip install -r pyproject.toml --quiet
+      sudo -n systemctl enable awp-crud-interface-mcp-dev
+      sudo -n systemctl restart awp-crud-interface-mcp-dev
+
+      echo ">>> Deploying CRUD Backend MCP (dev)..."
+      cd "$OPT_DIR/crud_main/backend_mcp/code"
+      /opt/bin/uv venv --quiet --allow-existing
+      /opt/bin/uv pip install -r pyproject.toml --quiet
+      sudo -n systemctl enable awp-crud-backend-mcp-dev
+      sudo -n systemctl restart awp-crud-backend-mcp-dev
+
+      echo ">>> Deploying CRUD website (dev)..."
+      cd "$OPT_DIR/crud_main/website_main/code"
+      /opt/bin/uv sync --no-dev
+
+      echo ">>> Building CRUD Frontend (dev)..."
+      cd "$OPT_DIR/crud_main/website_main/code/frontend"
+      /opt/bin/bun install --silent
+      VITE_BASE_PATH=/dev-crud/ /opt/bin/bun run build
+
+      sudo -n systemctl enable awp-crud-website-dev
+      sudo -n systemctl restart awp-crud-website-dev
+
+      echo ">>> Deployment complete!"
+      ENDSSH
+  environment:
+    name: dev
+  rules:
+    - if: $CI_COMMIT_BRANCH == "dev"
+  needs:
+    - job: test-backend
+      optional: true
+    - job: test-form-mcpserver
+      optional: true
+    - job: test-front-mcpserver
+      optional: true
+    - job: test-website-backend
+      optional: true
+    - job: test-website-frontend
+      optional: true
+
+# ── Fallback trigger if tests fail ─────────────────────────────────────
+force-deploy-production:
+  extends: deploy-production
+  allow_failure: true
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+      when: manual
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual
+  needs: []
+
+force-deploy-dev:
+  extends: deploy-dev
+  allow_failure: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == "dev"
+      when: manual
+  needs: []

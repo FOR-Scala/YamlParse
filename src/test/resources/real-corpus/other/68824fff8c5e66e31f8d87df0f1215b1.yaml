@@ -1,0 +1,23 @@
+# Vote counts from an official results report. Unverified.
+election_date: '2026-11-03'
+status: unofficial
+as_of: '2026-11-04'
+covers: whole
+counts:
+  lori-ruiz-crutcher: 21734
+sources:
+- id: tx/localities/ector-county/elections/2026-11-03/district-court-244/result#S-02
+  statement: Ector County Cumulative Results Report, General and The City of Odessa Election, 11/3/2026 (Unofficial; run 12:12 AM 11/04/2026, 27 of 27 polling places reporting) lists these vote counts for "District Judge, 244th Judicial District" (unofficial, as of 2026-11-04).
+  label: official_record
+  claim_status: documented
+  contradicted_by: []
+  source_url: https://www.ectorcountytx.gov/DocumentCenter/View/3575
+  source_title: Ector County Cumulative Results Report, General and The City of Odessa Election, 11/3/2026 (Unofficial; run 12:12 AM 11/04/2026, 27 of 27 polling places reporting)
+  source_kind: document
+  sha256: 9c4d78770e514517950bf006793bfec8b2e13ac7f8f3dff5e2f4ab92b65e34dd
+  archive_url: null
+  event_date: '2026-11-03'
+  retrieved: '2026-11-04'
+  verification: unverified
+  verified_on: null
+  reviewer: null

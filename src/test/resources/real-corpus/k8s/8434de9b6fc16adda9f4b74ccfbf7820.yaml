@@ -1,0 +1,100 @@
+# -----------------------------------------------------------------------------
+# Camunda Platform Helm – Build Matrix Generator (Purpose & Rationale)
+#
+# Problem
+# -------
+# The repository hosts many versioned Camunda Platform Helm charts (8.2, 8.3, …).
+# Building and testing every single chart on every pull-request would slow the
+# feedback loop and needlessly consume CI resources.
+#
+# Goal
+# ----
+# Run the smallest *sufficient* set of chart builds for a given change set while
+# still guaranteeing correctness when the build or release process itself is
+# modified.
+#
+# Strategy
+# --------
+# 1. Detect which files were modified in the commit / PR.
+# 2. Derive the **minimum chart version matrix** from that file list.
+#    • Regular code or chart changes  → build only the impacted versions.
+#    • Changes in CI configuration    → build *all* versions, as any could be
+#      affected.
+# 3. Provide the resulting set as a JSON matrix so downstream workflows can
+#    fan-out their jobs.
+#
+# When is *every* chart built?
+# ---------------------------
+# If the change touches `.github/workflows/**`, `.github/actions/**`, or
+# `.github/config/**`, the CI pipeline or shared configuration may have changed.
+# In the absence of guarantees we take the conservative route and rebuild every
+# chart to retain confidence.
+#
+# Manual override
+# ---------------
+# Maintainers can bypass automatic detection by passing the `manual-trigger`
+# input, forcing the matrix to contain exactly one desired version. This is
+# useful for re-publishing a chart or running ad-hoc validations.
+# -----------------------------------------------------------------------------
+name: Generate chart matrix
+description: Find changed charts and generate matrix for changed ones only.
+inputs:
+  manual-trigger:
+    description: Input used by workflow dispatch to trigger a build on a specific chart version
+    default: "none"
+  manual-scenario:
+    description: Input used by workflow dispatch to trigger a build on a specific scenario
+    default: "none"
+  manual-flow:
+    description: Optional override of flows (comma-separated)
+    default: "none"
+  tier:
+    description: Filter scenarios by tier (1=PR CI, 2=merge-queue only; 0 or empty=all)
+    default: ""
+outputs:
+  matrix:
+    description: JSON matrix of changed charts which will be used as and input for GHA workflow matrix.
+    value: ${{ steps.set-chart-versions.outputs.matrix }}
+  camunda-versions:
+    description: |
+      JSON array of changed Camunda versions (e.g., [8.4, 8.5]),
+      which will be used as and input for GHA workflow matrix.
+    value: ${{ steps.set-chart-versions.outputs.camunda-versions }}
+runs:
+  using: composite
+  steps:
+    - name: ℹ️ Print workflow inputs ℹ️
+      shell: bash
+      env:
+        GITHUB_CONTEXT: ${{ toJson(inputs) }}
+      run: |
+        echo "::group::Action Inputs"
+        echo "${GITHUB_CONTEXT}"
+        echo "::endgroup::"
+    - name: Get changed files
+      id: changed-files
+      uses: tj-actions/changed-files@24d32ffd492484c1d75e0c0b894501ddb9d30d62 # v47
+      with:
+        output_renamed_files_as_deleted_and_added: "true"
+    - name: Get chart versions
+      id: get-chart-versions
+      uses: ./.github/actions/get-chart-versions
+    - name: Setup deploy-camunda
+      uses: ./.github/actions/setup-deploy-camunda
+    - name: Generate matrix
+      shell: bash
+      id: set-chart-versions
+      env:
+        ALL_MODIFIED_FILES: ${{ steps.changed-files.outputs.all_modified_files }}
+        INPUTS_MANUAL_TRIGGER: ${{ inputs.manual-trigger }}
+        INPUTS_MANUAL_SCENARIO: ${{ inputs.manual-scenario }}
+        INPUTS_MANUAL_FLOW: ${{ inputs.manual-flow }}
+        INPUTS_TIER: ${{ inputs.tier }}
+      run: |
+        deploy-camunda matrix plan \
+          --manual-trigger "${INPUTS_MANUAL_TRIGGER}" \
+          --manual-scenario "${INPUTS_MANUAL_SCENARIO}" \
+          --manual-flow "${INPUTS_MANUAL_FLOW}" \
+          --tier "${INPUTS_TIER}" \
+          --active-versions "${{ steps.get-chart-versions.outputs.active }}" \
+          --all-modified-files "$ALL_MODIFIED_FILES"

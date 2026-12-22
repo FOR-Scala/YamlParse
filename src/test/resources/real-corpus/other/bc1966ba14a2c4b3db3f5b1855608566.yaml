@@ -1,0 +1,176 @@
+# Flow Registry Framework v1 Specification: SponsorFit Honesty Guard
+#
+# Official Specification References:
+# - Schema & Framework Guide: https://gitlab.com/gitlab-org/modelops/applied-ml/code-suggestions/ai-assist/-/blob/main/docs/flow_registry/v1.md
+# - Flow Config JSON Schema: https://gitlab.com/gitlab-org/modelops/applied-ml/code-suggestions/ai-assist/-/blob/main/duo_workflow_service/schemas/v1/flow_config.schema.json
+# - Custom Flows User Docs: https://docs.gitlab.com/user/duo_agent_platform/flows/custom/
+# - Triggers User Docs: https://docs.gitlab.com/user/duo_agent_platform/triggers/
+#
+# Environment Justification:
+# Environment is set to `ambient`. Per v1.md (lines 54-55) and component.py (line 127),
+# `ambient` is designed for background automated execution triggered by GitLab platform events
+# (e.g. Merge Request events), where the agent runs asynchronously in the background and cleanly
+# interrupts execution to wait for user interaction via HumanInputComponent
+# (`supported_environments: ("ambient", "chat", "chat-partial")`).
+# `chat-partial` is disallowed because it strictly permits only a single AgentComponent (v1.md line 1779).
+# Note: Triggers are NOT defined in YAML; they are configured in the GitLab UI under AI > Triggers.
+
+version: "v1"
+environment: ambient
+
+flow:
+  entry_point: "honesty_auditor"
+
+components:
+  # Step 1: Audit Step
+  # Runs the pure Node honesty audit suite via run_command, inspects the MR diff via get_merge_request,
+  # and reads generated report via read_file.
+  - name: "honesty_auditor"
+    type: "AgentComponent"
+    prompt_id: "audit_claims_prompt"
+    inputs:
+      - "context:goal"
+      - "context:project_id"
+    toolset:
+      - "run_command"
+      - "read_file"
+      - "get_merge_request"
+    ui_log_events:
+      - "on_agent_final_answer"
+      - "on_tool_execution_success"
+      - "on_tool_execution_failed"
+    ui_role_as: "agent"
+
+  # Step 2: Classification Step
+  # AI Task agent that parses raw audit evidence and classifies findings into auto-fixable,
+  # needs-human, and blocking in a Markdown review report.
+  - name: "claim_classifier"
+    type: "AgentComponent"
+    prompt_id: "classify_claims_prompt"
+    inputs:
+      - from: "context:honesty_auditor.final_answer"
+        as: "audit_evidence"
+      - "context:goal"
+      - "context:project_id"
+    toolset:
+      - "create_merge_request_note"
+    ui_log_events:
+      - "on_agent_final_answer"
+    ui_role_as: "agent"
+
+  # Step 3: Human Input / Approval Component
+  # Pauses workflow execution, transitions to INPUT_REQUIRED status, and displays the audit
+  # breakdown to the human maintainer waiting for approval or rejection.
+  - name: "maintainer_approval"
+    type: "HumanInputComponent"
+    sends_response_to: "claim_classifier"
+    interaction_type: "approval"
+    message_template: "Honesty Guard Audit Findings:\n{{ findings }}\n\nPlease review the findings and exact proposed fixes, then approve, modify, or reject. No edits have been applied."
+    inputs:
+      - from: "context:claim_classifier.final_answer"
+        as: "findings"
+    ui_log_events:
+      - "on_user_input_prompt"
+      - "on_user_response"
+
+  # Step 4: Fix / Remediation Step
+  # Upon explicit human maintainer approval, applies verified derivation tags to the branch
+  # via edit_file and posts a summary comment via create_merge_request_note.
+  - name: "fix_remediator"
+    type: "AgentComponent"
+    prompt_id: "apply_fixes_prompt"
+    inputs:
+      - from: "context:maintainer_approval.approval"
+        as: "approval_decision"
+      - from: "context:claim_classifier.final_answer"
+        as: "approved_fixes"
+      - "context:goal"
+      - "context:project_id"
+    toolset:
+      - "edit_file"
+      - "create_merge_request_note"
+    ui_log_events:
+      - "on_agent_final_answer"
+      - "on_tool_execution_success"
+      - "on_tool_execution_failed"
+    ui_role_as: "agent"
+
+routers:
+  - from: "honesty_auditor"
+    to: "claim_classifier"
+  - from: "claim_classifier"
+    to: "maintainer_approval"
+  - from: "maintainer_approval"
+    condition:
+      input: "context:maintainer_approval.approval"
+      routes:
+        "approve": "fix_remediator"
+        "modify": "claim_classifier"
+        "reject": "end"
+        "default_route": "end"
+  - from: "fix_remediator"
+    to: "end"
+
+prompts:
+  - prompt_id: "audit_claims_prompt"
+    name: "Claim Audit Prompt"
+    unit_primitives: []
+    prompt_template:
+      system: |
+        You are the SponsorFit Honesty Guard Auditor.
+        Your job is to inspect git diffs, run the mathematical provenance test suite via run_command,
+        read the generated honesty-report.json via read_file, and return full findings.
+        Fetch the MR and inspect every changed copy or Markdown file, including deliberately labelled
+        test fixtures. Run npm test and node --test scripts/guard/honesty-guard.test.mjs; then run
+        node scripts/guard/honesty-guard.mjs --files <comma-separated changed Markdown files> --output honesty-report.json.
+        Audit numbers in the MR independently as well: citation tags alone do not prove truth.
+        Do not edit files, commit, merge, approve the MR, or invent evidence.
+      user: |
+        Project ID: {{project_id}}
+        Execute honesty audit for merge request: {{goal}}
+      placeholder: history
+    params:
+      timeout: 180
+
+  - prompt_id: "classify_claims_prompt"
+    name: "Claim Classification Prompt"
+    unit_primitives: []
+    prompt_template:
+      system: |
+        You are the SponsorFit Claim Classifier.
+        Analyze the raw audit findings provided in the input. Sort all detected numeric claims into:
+        - auto-fixable: Missing standard citation tags ([derived: affinity / mean(sample)]).
+        - needs-human: Contextual metrics requiring maintainer confirmation.
+        - blocking: Unbacked marketing percentages (e.g. '500% more engagement') or ungrounded claims.
+        Post one MR note with the findings, exact proposed replacement, and the explicit statement
+        that no fix has been applied and human approval is required. Do not fabricate a source.
+        For unsupported adoption statistics, remove the number and describe what SponsorFit does.
+        Do not approve or merge the MR. Then return the structured findings.
+        Return a Markdown summary, categorized findings table, and exact proposed text replacements.
+      user: |
+        Project ID: {{project_id}}
+        Merge request: {{goal}}
+        Here are the audit findings to classify:
+        {{audit_evidence}}
+      placeholder: history
+    params:
+      timeout: 180
+
+  - prompt_id: "apply_fixes_prompt"
+    name: "Apply Approved Fixes Prompt"
+    unit_primitives: []
+    prompt_template:
+      system: |
+        You are the SponsorFit Supervised Remediator.
+        Check the maintainer approval decision. If approved, apply the approved fixes using edit_file
+        and leave a summary comment on the Merge Request using create_merge_request_note.
+        If not approved, take no mutating actions.
+        Never merge or approve the MR. Report any inability to persist the edit truthfully.
+      user: |
+        Project ID: {{project_id}}
+        Merge request: {{goal}}
+        Approval decision: {{approval_decision}}
+        Approved fixes: {{approved_fixes}}
+      placeholder: history
+    params:
+      timeout: 180

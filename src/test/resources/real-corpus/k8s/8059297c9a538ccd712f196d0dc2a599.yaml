@@ -1,0 +1,145 @@
+# ==============================================================================
+# Microservices Architecture - Arize Phoenix LLM Observability & Evals
+# Namespace: observability (with transparent dev bridge)
+# Port: 6006 (UI & OTLP Traces HTTP Collector)
+# Storage: PersistentVolumeClaim (phoenix-pvc)
+# ==============================================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: phoenix-pvc
+  namespace: observability
+  labels:
+    app: phoenix
+    app.kubernetes.io/part-of: devsecops-platform
+    environment: observability
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phoenix
+  namespace: observability
+  labels:
+    app: phoenix
+    app.kubernetes.io/part-of: devsecops-platform
+    environment: observability
+spec:
+  type: NodePort
+  ports:
+    - name: http
+      port: 6006
+      targetPort: 6006
+      nodePort: 30606
+  selector:
+    app: phoenix
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phoenix
+  namespace: dev
+  labels:
+    app.kubernetes.io/part-of: devsecops-platform
+    environment: dev
+spec:
+  type: ExternalName
+  externalName: phoenix.observability.svc.cluster.local
+  ports:
+    - name: http
+      port: 6006
+      targetPort: 6006
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: phoenix
+  namespace: observability
+  labels:
+    app: phoenix
+    app.kubernetes.io/part-of: devsecops-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: phoenix
+  template:
+    metadata:
+      labels:
+        app: phoenix
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: phoenix
+          image: arizephoenix/phoenix:version-22.1.0-nonroot
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 10001
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: PHOENIX_ENABLE_AUTH
+              value: "false"
+            - name: PHOENIX_PORT
+              value: "6006"
+            - name: PHOENIX_HOST
+              value: "0.0.0.0"
+            - name: PHOENIX_WORKING_DIR
+              value: "/data"
+          ports:
+            - name: http
+              containerPort: 6006
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "384Mi"
+              ephemeral-storage: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "1024Mi"
+              ephemeral-storage: "2Gi"
+          startupProbe:
+            httpGet:
+              path: /
+              port: 6006
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 6006
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 6006
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: phoenix-storage
+              mountPath: /data
+      volumes:
+        - name: phoenix-storage
+          persistentVolumeClaim:
+            claimName: phoenix-pvc

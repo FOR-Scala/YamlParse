@@ -1,0 +1,58 @@
+task: collect
+name: sift1m_hnswlib_cpu_rc_progressive_random_unseen
+
+system:
+  hw: cpu
+
+dataset:
+  dataset_id: sift1m
+  metric: l2
+  n_indices: 5
+  queries_per_index: 10
+  seed: 2
+
+algorithm:
+  name: hnswlib
+  params:
+    n: [27873, 64321, 91827, 156789, 234567, 347891, 612345, 888321]
+    d: [128]
+    k: [7, 13, 17, 25, 33, 41, 49]
+    batch_sizes: [3, 6, 12, 24, 48, 96, 192, 384, 768]
+    threads: [3, 5, 7, 9, 11]
+    M: [10, 14, 20, 28, 40, 56]
+    efConstruction: [90, 140, 180, 260, 380]
+    efSearch: [13, 17, 25, 33, 55, 85, 130, 190, 260]
+
+sweep:
+  mode: rc-progressive-random
+  repeats: 30
+  warmup_runs: 3
+  rc_generation:
+    sample_size_rc: 2048
+    anchor_pool_size: 10000
+    sigma_grid: [100, 120, 150, 180, 220, 300, 500, 800, 1200, 2000]
+  rc_schedule:
+    - id: rc_00
+      target_lo: 1.05
+      target_hi: 1.15
+      n_queries: 150
+    - id: rc_01
+      target_lo: 1.20
+      target_hi: 1.30
+      n_queries: 150
+    - id: rc_02
+      target_lo: 1.40
+      target_hi: 1.50
+      n_queries: 150
+    - id: rc_03
+      target_lo: 1.70
+      target_hi: 1.80
+      n_queries: 150
+    - id: rc_04
+      target_lo: 2.05
+      target_hi: 2.15
+      n_queries: 150
+
+output:
+  out_root: runs
+  save_per_run_times: true

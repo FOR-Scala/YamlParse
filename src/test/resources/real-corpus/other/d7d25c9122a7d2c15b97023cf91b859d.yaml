@@ -1,0 +1,33 @@
+id: ana-bluebook-1967-07-29-brandon-vermont-af-evaluation
+record_type: analysis
+kind: data_quality
+title: 'Project Blue Book evaluation in its case listing: 29 July 1967 at Brandon, Vermont'
+about:
+- bluebook-1967-07-29-brandon-vermont
+author:
+  type: organization
+  name: U.S. Air Force, Project Blue Book
+date:
+  status: not_stated
+  note: The case listing is undated; the evaluation date is on the record card, not read.
+method: Blue Book's case evaluation as entered in its typed case listing. The reasoning is in the case file, which was not
+  read.
+evidence_docs:
+- doc-usaf-bb-case-listing-1966-1969
+evaluation_as_written: Insufficient Data
+points:
+- claim: Blue Book's case listing evaluates this entry as insufficient data to evaluate.
+  as_written: Insufficient Data
+  evidence:
+  - ref: doc-usaf-bb-case-listing-1966-1969
+    pages: PDF p. 73, July 1967 list, entry 12
+    verification: verified_ocr
+  bearing: supports
+  verification: verified_ocr
+limitations: 'Index entry only: the listing gives the evaluation without reasons, and it was read by a model from page images.'
+verification: verified_ocr
+record_meta:
+  created: '2026-12-09'
+  created_by: xenograph (claude), bb-pilot
+  extractor: claude-haiku-5-5@2026-12-09
+  derived_from: tools/bluebook/generate.py from a transcription of the case listing

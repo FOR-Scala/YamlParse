@@ -1,0 +1,37 @@
+---
+# =============================================================================
+# Backup Playbook
+# =============================================================================
+# This playbook creates a manual backup of n8n.
+#
+# Usage:
+#   ansible-playbook -i inventories/production/hosts.yml playbooks/backup.yml
+# =============================================================================
+
+- name: Backup n8n
+  hosts: n8n_servers
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Run backup script
+      ansible.builtin.command: /usr/local/bin/n8n-backup.sh
+      register: backup_result
+
+    - name: Display backup result
+      ansible.builtin.debug:
+        msg: "{{ backup_result.stdout_lines }}"
+
+    - name: List available backups
+      ansible.builtin.find:
+        paths: "{{ backup_directory | default('/opt/backups/n8n') }}"
+        patterns: "*.tar.gz"
+      register: backup_files
+
+    - name: Display available backups
+      ansible.builtin.debug:
+        msg: |
+          Available backups ({{ backup_files.files | length }} total):
+          {% for file in backup_files.files | sort(attribute='mtime', reverse=true) %}
+          - {{ file.path | basename }} ({{ (file.size / 1024 / 1024) | round(2) }} MB)
+          {% endfor %}

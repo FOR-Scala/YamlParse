@@ -1,0 +1,41 @@
+name: axiz-mongodb
+
+services:
+  mongodb:
+    image: mongo:9.0.9
+    restart: always
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: axiz
+      MONGO_INITDB_ROOT_PASSWORD: ${AXIZ_MONGO_PASSWORD:?falta AXIZ_MONGO_PASSWORD}
+    ports:
+      - '127.0.0.1:${AXIZ_MONGO_PORT:-27017}:27017'
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --host mongodb --quiet --username "$$MONGO_INITDB_ROOT_USERNAME"
+          --password "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin
+          --eval 'db.adminCommand({ping: 1})'
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  mongo-express:
+    image: mongo-express:1.0.2-20-alpine3.19
+    restart: always
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://axiz:${AXIZ_MONGO_PASSWORD:?falta AXIZ_MONGO_PASSWORD}@mongodb:27017/?authSource=admin
+      ME_CONFIG_MONGODB_ENABLE_ADMIN: 'true'
+      ME_CONFIG_BASICAUTH: 'true'
+      ME_CONFIG_BASICAUTH_USERNAME: axiz
+      ME_CONFIG_BASICAUTH_PASSWORD: ${AXIZ_MONGOEXPRESS_PASSWORD:?falta AXIZ_MONGOEXPRESS_PASSWORD}
+    ports:
+      - '127.0.0.1:${AXIZ_MONGOEXPRESS_PORT:-9012}:8081'
+
+volumes:
+  mongo-data:

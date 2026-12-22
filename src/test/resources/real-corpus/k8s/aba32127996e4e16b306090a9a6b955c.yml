@@ -1,0 +1,65 @@
+---
+# --- Required: export these (or set them via ansible-vault) before running ---
+bitcoin_rpc_user: "{{ lookup('env', 'BITCOIN_RPC_USER') | default('engram_admin', true) }}"
+bitcoin_rpc_password: "{{ lookup('env', 'BITCOIN_RPC_PASSWORD') }}"
+# CIDRs allowed to reach each validator's CometBFT RPC (26657) and the infra Bitcoin RPC (18443):
+# the machine that runs the experiment scripts. Example: ["198.51.100.7/32"].
+operator_cidrs: []
+
+# --- Experiment configuration ---
+# The recovery circuit has the chain id compiled in (CHAIN_ID in circuit/reanchoring/src/main.nr, 12 bytes): signatures over another id do
+# not verify in the circuit, so the proof of every segment fails. Keep "engram-dev-1" unless the circuit and the verification keys are rebuilt.
+engram_chain_id: engram-dev-1
+engram_mode: engram            # engram | hard-gated | soft (docs/EXPERIMENT.md E11) | vanilla
+# vanilla: plain CometBFT, no sovereignty ABCI++ hooks (`engramd start --vanilla`, selected by ENGRAM_MODE). It is the
+# comparison arm of the load run: the same 8 hosts, genesis and containers as the engram arm, so Bitcoin, celestia-app and
+# the bridges still run (idle for the chain) and the only difference is the consensus application. Needs a fresh genesis.
+prover_enabled: true           # ZK re-anchoring prover; needs >= 16 GB RAM (one proof peaks at about 7.5 GB)
+# The prover runs on a host of the `prover` inventory group when there is one (Terraform's prover01), otherwise on the infra
+# host. A dedicated host keeps proving from competing with Bitcoin and celestia-app for CPU.
+prover_on_infra: "{{ groups['prover'] | default([]) | length == 0 }}"
+prover_continuous: true        # true: prove the next segment as soon as the previous proof is submitted (watch_and_prove.sh CONTINUOUS=1)
+prover_min_batch: 16           # headers that must wait before a continuous proof fires
+prover_worker_limit: 0         # use only the first N workers of the inventory (0: all): N is switched without redeploying, see deploy/README.md
+prover_workers_hosts: "{{ (groups['prover_workers'] | default([]) | map('extract', hostvars, 'private_ip') | list)[:(prover_worker_limit | int) or None] }}"
+prover_expected_seconds: 75    # expected seconds from a proof's start to its submission (L); segments start L / workers seconds apart
+prover_pipeline: false         # true: several proofs in flight (cmd/engramprover); each peaks at about 7.5 GB
+prover_provers: 2              # proofs in flight when prover_pipeline is true
+miner_interval_s: 20           # one regtest block every N seconds (CLAUDE.md: keep it steady)
+
+# ENGRAM_PARAM_* baked into genesis (consensus-critical). The mode that has no entry here runs on the
+# defaults of the code, which differ from the parameters of the paper's experiments: the first cloud
+# deployment ran without these entries (tail bound 8, heuristic recovery allowed) and was discarded.
+# These are the parameters of Appendix F's table of FSM parameters (the Docker runs set them in .env),
+# except MAX_PEER_LATENCY: the 200 ms of the Docker runs is below real inter-continent RTT, so every
+# validator would report unhealthy P2P and the FSM would never stay ANCHORED. Report that value next to any WAN result.
+engram_params:
+  ENGRAM_PARAM_MAX_PEER_LATENCY: "500"
+  ENGRAM_PARAM_MAX_UNPROVEN_TAIL_BLOCKS: "128"
+  ENGRAM_PARAM_PROOF_ONLY_RECOVERY: "true"
+  ENGRAM_PARAM_MAX_DOWN_HYSTERESIS_THRESHOLD: "2"
+  ENGRAM_PARAM_SUSPICIOUS_HYSTERESIS_WAIT: "8"
+
+# --- Images built once on the controller (deploy/bin/build-push-images.sh) and pulled by every host ---
+# No image is built on a VM. DOCKERHUB_USER and ENGRAM_IMAGE_TAG are required (the tag is the commit the images were built from;
+# the script prints it). DOCKERHUB_TOKEN is only for a private repository: a read-only access token, never the account password.
+docker_hub_user: "{{ lookup('env', 'DOCKERHUB_USER') }}"
+image_tag: "{{ lookup('env', 'ENGRAM_IMAGE_TAG') }}"
+docker_hub_token: "{{ lookup('env', 'DOCKERHUB_TOKEN') }}"
+engram_image: "{{ docker_hub_user }}/engram-node:{{ image_tag }}"
+prover_image: "{{ docker_hub_user }}/engram-reanchoring-prover:{{ image_tag }}"
+
+# --- Image versions (match .env.example) ---
+bitcoin_version: v25.0
+celestia_app_version: v1.11.0
+celestia_node_version: v0.14.1
+celestia_namespace_id: engramda01
+
+# --- Paths ---
+engram_repo_dir: "{{ playbook_dir }}/../.."
+generated_dir: "{{ playbook_dir }}/../.generated"
+remote_base: /opt/engram
+
+# Address other hosts use to reach a given host. Override per host to use a private address.
+infra_host: "{{ hostvars[groups['infra'][0]].ansible_host }}"
+validator_count: "{{ groups['validators'] | length }}"

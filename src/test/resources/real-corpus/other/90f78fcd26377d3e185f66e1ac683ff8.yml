@@ -1,0 +1,77 @@
+name: Restore SBT cache
+description: Restore Ivy and SBT caches
+
+outputs:
+  ivy-cache-hit:
+    description: Whether ivy cache had an exact hit
+    value: ${{ steps.restore_ivy.outputs.cache-hit }}
+  ivy-cache-matched-key:
+    description: Restored ivy cache key
+    value: ${{ steps.restore_ivy.outputs.cache-matched-key }}
+  sbt-cache-hit:
+    description: Whether sbt cache had an exact hit
+    value: ${{ steps.restore_sbt.outputs.cache-hit }}
+  sbt-cache-matched-key:
+    description: Restored sbt cache key
+    value: ${{ steps.restore_sbt.outputs.cache-matched-key }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve ref
+      id: resolve_ref
+      uses: ./.github/actions/utils/resolve_ref
+
+    - name: Compute build hash
+      id: compute_hash
+      uses: ./.github/actions/cache/compute_build_hash
+
+    - name: Obtain latest base branch git commit sha
+      id: compute_base_sha
+      shell: bash
+      run: |
+        # ls-remote rather than rev-parse: a shallow checkout has no origin/<base> ref.
+        base_sha=$(git ls-remote origin "refs/heads/${BASE_BRANCH}" | cut -f1)
+        if [[ -z "$base_sha" ]]; then
+          echo "Could not resolve the head of ${BASE_BRANCH} on origin" >&2
+          exit 1
+        fi
+        echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+      env:
+        BASE_BRANCH: ${{ steps.resolve_ref.outputs.base_branch }}
+
+    - name: Reset local dependency caches before restore
+      shell: bash
+      run: |
+        rm -rf ~/.ivy2/cache ~/.sbt
+        mkdir -p ~/.ivy2/cache ~/.sbt
+
+    - name: Restore Ivy cache
+      id: restore_ivy
+      uses: ./.github/actions/cache/restore_cache
+      with:
+        path: ~/.ivy2/cache/
+        key: >-
+          sbt-ivy-os=${{ runner.os }}-branch=${{ steps.resolve_ref.outputs.ref_group_key }}-hash=${{ steps.compute_hash.outputs.hash }}-sha=${{ github.sha }}
+        # One cache key per line, cannot wrap.
+        # yamllint disable rule:line-length
+        restore-keys: |-
+          sbt-ivy-os=${{ runner.os }}-branch=${{ steps.resolve_ref.outputs.ref_group_key }}-hash=${{ steps.compute_hash.outputs.hash }}-sha=
+          sbt-ivy-os=${{ runner.os }}-branch=branch-${{ steps.resolve_ref.outputs.base_branch }}-hash=${{ steps.compute_hash.outputs.hash }}-sha=${{ steps.compute_base_sha.outputs.base_sha }}
+          sbt-ivy-os=${{ runner.os }}-branch=branch-${{ steps.resolve_ref.outputs.base_branch }}-hash=${{ steps.compute_hash.outputs.hash }}-sha=
+        # yamllint enable rule:line-length
+
+    - name: Restore SBT cache
+      id: restore_sbt
+      uses: ./.github/actions/cache/restore_cache
+      with:
+        path: ~/.sbt/
+        key: >-
+          sbt-home-os=${{ runner.os }}-branch=${{ steps.resolve_ref.outputs.ref_group_key }}-hash=${{ steps.compute_hash.outputs.hash }}-sha=${{ github.sha }}
+        # One cache key per line, cannot wrap.
+        # yamllint disable rule:line-length
+        restore-keys: |-
+          sbt-home-os=${{ runner.os }}-branch=${{ steps.resolve_ref.outputs.ref_group_key }}-hash=${{ steps.compute_hash.outputs.hash }}-sha=
+          sbt-home-os=${{ runner.os }}-branch=branch-${{ steps.resolve_ref.outputs.base_branch }}-hash=${{ steps.compute_hash.outputs.hash }}-sha=${{ steps.compute_base_sha.outputs.base_sha }}
+          sbt-home-os=${{ runner.os }}-branch=branch-${{ steps.resolve_ref.outputs.base_branch }}-hash=${{ steps.compute_hash.outputs.hash }}-sha=
+        # yamllint enable rule:line-length

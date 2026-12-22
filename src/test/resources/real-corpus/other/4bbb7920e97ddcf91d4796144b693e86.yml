@@ -1,0 +1,59 @@
+name: Upload PR comment
+description: Create comment file and upload it as an artifact
+
+inputs:
+  is_success:
+    description: Whether the check passed
+    required: true
+  success_title:
+    description: Title for success comment
+    required: true
+  success_body:
+    description: Body for success comment (markdown)
+    required: false
+    default: ""
+  failure_title:
+    description: Title for failure comment
+    required: true
+  failure_body:
+    description: Body for failure comment (markdown)
+    required: true
+  workflow_file:
+    description: Workflow filename for generated-comment marker
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: 📝 Create comment
+      shell: bash
+      env:
+        IS_SUCCESS: ${{ inputs.is_success }}
+        SUCCESS_TITLE: ${{ inputs.success_title }}
+        SUCCESS_BODY: ${{ inputs.success_body }}
+        FAILURE_TITLE: ${{ inputs.failure_title }}
+        FAILURE_BODY: ${{ inputs.failure_body }}
+        REPO: ${{ github.repository }}
+        WORKFLOW_NAME: ${{ github.workflow }}
+        WORKFLOW_FILE: ${{ inputs.workflow_file }}
+      run: |
+        UUID=$(uuidgen)
+        if [ "$IS_SUCCESS" = "true" ]; then
+          cat <<EOF_$UUID > comment.txt
+        # ✅ $SUCCESS_TITLE
+        $SUCCESS_BODY
+        <!-- generated-comment [$WORKFLOW_NAME](https://github.com/$REPO/.github/workflows/$WORKFLOW_FILE) -->
+        EOF_$UUID
+        else
+          cat <<EOF_$UUID > comment.txt
+        # ❌ $FAILURE_TITLE
+        $FAILURE_BODY
+        <!-- generated-comment [$WORKFLOW_NAME](https://github.com/$REPO/.github/workflows/$WORKFLOW_FILE) -->
+        EOF_$UUID
+        fi
+
+    - name: 🆙 Upload comment
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: comment
+        path: comment.txt

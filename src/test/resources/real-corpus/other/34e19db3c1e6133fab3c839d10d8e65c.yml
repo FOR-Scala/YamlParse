@@ -1,0 +1,27 @@
+name: Get Playwright Docker Image
+description: See https://github.com/microsoft/playwright/blob/main/utils/docker/Dockerfile.noble
+
+outputs:
+  value:
+    value: ${{ steps.image.outputs.value }}
+
+runs:
+  using: composite
+  steps:
+    - name: Enable Corepack
+      run: corepack enable
+      shell: bash
+    - name: Setup NodeJS
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: '.nvmrc'
+        cache: 'yarn'
+
+    - name: Get Playwright Docker Image
+      id: image
+      # Пример объекта, который возвращает `yarn info <dep> --json`:
+      # {"value":"@playwright/test@npm:1.42.1","children":{"Version":"1.42.1","Exported Binaries":["playwright"],"Dependencies":[{"descriptor":"playwright@npm:1.42.1","locator":"playwright@npm:1.42.1"}]}}
+      run: |
+        PLAYWRIGHT_VERSION=$(yarn info @playwright/test --all --json | jq -r '.children' | jq -r '.Version');
+        echo "value=mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble" >> $GITHUB_OUTPUT
+      shell: bash

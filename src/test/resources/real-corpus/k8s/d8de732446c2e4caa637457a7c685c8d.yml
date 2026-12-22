@@ -1,0 +1,27 @@
+# The public Penny demo: the whole app on a made-up household, read-only.
+# Image tags come from the release workflow; the host's .env only names the domain and port.
+name: penny-demo
+
+services:
+  penny:
+    image: ${PENNY_DEMO_IMAGE_REPO:-ghcr.io/sergey-bar/penny}:${PENNY_DEMO_IMAGE_TAG:-latest}
+    container_name: penny-demo
+    restart: unless-stopped
+    ports:
+      # Put a TLS reverse proxy (Caddy, nginx, Cloudflare Tunnel) in front of this port.
+      - "${PENNY_DEMO_BIND:-127.0.0.1}:${PENNY_DEMO_PORT:-41235}:41234"
+    environment:
+      # Made-up household, and no visitor may add or change its data.
+      PENNY_DEMO: "1"
+      PENNY_DEMO_READONLY: "1"
+      # The reverse proxy sends the public hostname; without this the host guard returns 403.
+      PENNY_ALLOWED_HOSTS: ${PENNY_ALLOWED_HOSTS:-}
+      # The demo never checks for updates, reaches an AI provider, a bank or Telegram.
+      PENNY_UPDATE_CHECK: "0"
+      PENNY_DISABLE_CHROMIUM_SANDBOX: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+    # Every deploy starts from a fresh seeded household, and nothing is written to the host disk.
+    tmpfs:
+      - /data:size=512m,mode=1777
+    security_opt:
+      - no-new-privileges:true

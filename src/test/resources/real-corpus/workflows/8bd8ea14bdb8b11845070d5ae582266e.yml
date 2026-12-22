@@ -1,0 +1,51 @@
+variables:
+  UV_VERSION: 0.5
+  PYTHON_VERSION: 3.13
+  BASE_LAYER: bookworm-slim
+
+image: ghcr.io/astral-sh/uv:$UV_VERSION-python$PYTHON_VERSION-$BASE_LAYER
+
+stages:
+  - lint
+  - test
+
+.base_ruff:
+  stage: lint
+  image:
+    name: ghcr.io/astral-sh/ruff:0.8.4-alpine
+  before_script:
+    - cd $CI_PROJECT_DIR
+    - ruff --version
+
+Ruff Check:
+  extends: .base_ruff
+  script:
+    - ruff check --output-format=gitlab > code-quality-report.json
+  artifacts:
+    reports:
+      codequality: $CI_PROJECT_DIR/code-quality-report.json
+
+Ruff Format:
+  extends: .base_ruff
+  script:
+    - ruff format --diff
+
+basedpyright:
+  stage: lint
+  script:
+    - uv add --dev basedpyright
+    - uv run basedpyright --gitlabcodequality report.json
+  artifacts:
+    reports:
+      codequality: $CI_PROJECT_DIR/report.json
+
+Test:
+  stage: test
+  script:
+    - uv run pytest --cov --cov-report term --cov-report xml:coverage.xml
+  coverage: /TOTAL.*? (100(?:\.0+)?\%|[1-9]?\d(?:\.\d+)?\%)$/
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: $CI_PROJECT_DIR/coverage.xml
